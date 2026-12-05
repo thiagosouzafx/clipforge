@@ -8,12 +8,12 @@ Tudo roda local. A IA faz a curadoria; você revisa e aprova num painel web; o r
 
 Peça ao seu agente (Claude Code, Codex, Antigravity…):
 
-> Instale o ClipForge seguindo https://github.com/<usuario>/clipforge/blob/main/docs/INSTALL-AGENT.md
+> Instale o ClipForge seguindo https://github.com/thiagosouzafx/clipforge/blob/main/docs/INSTALL-AGENT.md
 
 Ou à mão (Git, Python 3.11+, Node 18+ e ffmpeg instalados):
 
 ```
-git clone <URL do repositório> C:/clipforge
+git clone https://github.com/thiagosouzafx/clipforge.git C:/clipforge
 cd C:/clipforge
 python install.py
 ```

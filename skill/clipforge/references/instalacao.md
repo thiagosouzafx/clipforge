@@ -5,7 +5,7 @@
    - Windows: `winget install Git.Git Python.Python.3.12 OpenJS.NodeJS.LTS Gyan.FFmpeg` (depois abra um terminal novo)
    - macOS: `brew install git python@3.12 node ffmpeg`
    - Linux: `sudo apt install git python3.12 python3.12-venv nodejs npm ffmpeg`
-2. `git clone <URL do repositório> <pasta SEM espaços, ex.: C:/clipforge ou ~/clipforge>`
+2. `gh repo clone thiagosouzafx/clipforge <pasta SEM espaços, ex.: C:/clipforge ou ~/clipforge>` (repositório privado: `gh auth login` antes)
 3. `cd <pasta>` e `python install.py` (no macOS/Linux: `python3 install.py`). Leva 5 a 20 min na 1ª vez
    (pacotes, Chromium do Remotion, modelos). Pode rodar de novo sem medo: ele pula o que já está pronto.
 4. Copie a fonte comercial (não vem no git): `Widescreen-Ex-SemiBold.ttf` para `public/fonts/` e
