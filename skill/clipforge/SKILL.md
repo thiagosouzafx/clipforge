@@ -51,7 +51,8 @@ de qualquer pasta. Nunca use `python -m clipforge...` nem ative venv: o `CF` já
 ## Subagentes
 
 Para cada item de `subagents`:
-1. Leia o arquivo `prompt` e use **o conteúdo inteiro** como prompt do subagente. Não resuma, não acrescente.
+1. Leia o arquivo `prompt` (com a sua ferramenta de ler arquivos) e cole **o texto inteiro** como prompt do subagente.
+   Não resuma, não acrescente. (O subagente não precisa abrir esse arquivo: ele recebe o texto.)
 2. Claude Code: ferramenta Agent com `subagent_type: "clipforge-curator"`.
    Codex, Antigravity e outros: um subagente/thread novo, sem o histórico desta conversa, no modelo mais barato
    disponível. Sem subagentes: faça você mesmo, um papel por vez, sem reler o que outros papéis responderam.
@@ -76,6 +77,8 @@ Para cada item de `subagents`:
 
 | Sintoma | O que fazer |
 | --- | --- |
+| "JOB JÁ EXISTE" no log | Esse vídeo já tem job. Retome com `CF next --job-dir <pasta> --run`. Para começar outro do zero, use `--job-id <nome-novo>`. Nunca use `--overwrite` sem o OK do usuário. |
+| Passar opção extra para a ingestão | Sempre com `=`: `--ingest-args="--section 12:00-40:00"`. |
 | `CF` não encontrado / "não é reconhecido" | O ClipForge não está instalado nesta máquina. Veja [references/instalacao.md](references/instalacao.md). |
 | Qualquer erro estranho de ambiente | `CF doctor` e siga a ação (→) de cada item vermelho. |
 | `next` devolve `error` com "Veja o final de ...log" | Leia só as últimas 30 linhas desse log e conte ao usuário o motivo em 1 frase. Não tente consertar código. |

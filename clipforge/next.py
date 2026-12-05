@@ -180,6 +180,7 @@ def review_step(job: Path, clips: list[dict]) -> tuple[str, list[dict], dict]:
     tried = [c["id"] for c in need if c.get("social_copy") or (c.get("presentation") or {}).get("openingHook")]
     f = work(job, "curadoria/criativo-erros.json")
     own = json.loads(f.read_text(encoding="utf-8")) if f.is_file() else {}
+    tried += [cid for cid in own if cid not in tried and any(c["id"] == cid for c in need)]
     notes = {cid: list(dict.fromkeys(own.get(cid, []) + errs.get(cid, []))) for cid in tried}
     return "criativo", need, {k: v for k, v in notes.items() if v}
 

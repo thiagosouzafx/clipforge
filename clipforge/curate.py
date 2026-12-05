@@ -48,6 +48,7 @@ from .jobpaths import work
 
 FPS = 30
 VOICES = ("reporter", "narrador", "provocador")
+EMPHASIS_ROLES = ("core", "negation", "contrast", "number", "accent")
 CTA = "Assista ao episodio completo no Youtube (link na bio)"
 
 
@@ -355,7 +356,8 @@ def creative(job: Path, items: list[dict[str, Any]]) -> dict[str, Any]:
                 if r is None:
                     errors.append(f"{cid}: ênfase '{e.get('word')}' não encontrada dentro do corte")
                     continue
-                ew.append({**r, "role": e.get("role", "core")})
+                role = e.get("role", "core")
+                ew.append({**r, "role": role if role in EMPHASIS_ROLES else ("core" if role == "core" else "accent")})
             if not 2 <= len(ew) <= 5:
                 errors.append(f"{cid}: use de 2 a 5 ênfases válidas (achei {len(ew)})")
             pres["emphasisWords"] = ew
@@ -379,7 +381,12 @@ def creative(job: Path, items: list[dict[str, Any]]) -> dict[str, Any]:
     try:
         Gatekeeper().validator.validate(plan)
     except Exception as err:
-        return {"ok": False, "errors": errors + [f"schema: {str(err).splitlines()[0]}"]}
+        errors.append(f"schema: {str(err).splitlines()[0]}")
+        f = work(job, "curadoria/criativo-erros.json")
+        f.parent.mkdir(parents=True, exist_ok=True)
+        write(f, {it.get("id", "?"): [errors[-1]] for it in items} | {
+            e.partition(": ")[0]: [e.partition(": ")[2]] for e in errors[:-1]})
+        return {"ok": False, "errors": errors}
     write(plan_path, plan)
     by_clip: dict[str, list[str]] = {}
     for e in errors:

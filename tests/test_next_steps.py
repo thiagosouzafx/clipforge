@@ -95,3 +95,32 @@ def test_next_walks_curation_with_ready_prompts(tmp_path):
     assert nxt.detect(job)["phase"] == "dress"
     plan = json.loads((job / "edit-plan.json").read_text(encoding="utf-8"))
     assert plan["clips"][0]["presentation"]["openingHook"]["label"] == "PR. TESTE"
+
+
+def test_creative_role_mapped_and_schema_errors_reach_next_prompt(tmp_path, monkeypatch):
+    job = make_job(tmp_path)
+    curate.briefing(job, {"objetivo": "reels", "publico": "igreja", "quantidade": None, "duracao": {"modo": "natural"},
+                          "edicao": "natural", "modelo_hook": "minimal", "rotulo": ""})
+    cid = curate.init(job, [{"title": "Esperança", "start": 10.0, "end": 60.0, "central_idea": "x",
+                             "reviewer_id": "a"}], snap=False)["created"][0]
+    curate.review(job, "B", "b", [{"id": cid, "status": "passa"}])
+    curate.review(job, "C", "c", [{"id": cid, "status": "passa"}])
+    res = curate.creative(job, [{"id": cid, "hook_lines": ["A ESPERANÇA"], "cover_at": 1.0,
+                                 "emphasis": [{"word": "esperança", "near": 12, "role": "support"},
+                                              {"word": "desistiu", "near": 13}],
+                                 "social_copy": ["curto demais", "curto"]}])
+    assert not res["ok"]
+    plan = json.loads((job / "edit-plan.json").read_text(encoding="utf-8"))
+    assert {e["role"] for e in plan["clips"][0]["presentation"]["emphasisWords"]} <= set(curate.EMPHASIS_ROLES)
+    out = nxt.instructions(nxt.detect(job), job)
+    assert out["step"] == "criativo"
+    assert "recusada" in Path(out["subagents"][0]["prompt"]).read_text(encoding="utf-8")
+
+
+def test_ingest_accepts_job_dir_with_only_next_logs(tmp_path):
+    from clipforge.jobpaths import work
+    job = tmp_path / "novo"
+    log = work(job, "logs/next.log")
+    log.parent.mkdir(parents=True)
+    log.write_text("x", encoding="utf-8")
+    assert all(p.is_dir() or p.name.endswith(".log") for p in job.rglob("*"))

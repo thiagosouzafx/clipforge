@@ -152,7 +152,9 @@ class IngestionJobRunner:
                                     job_dir / "execution.json", job_dir / "hierarchical_overview.json")
         # Proteção contra sobrescrita não autorizada
         # next.log é o log do orquestrador (clipforge.next), gravado antes da ingestão: não conta como dado.
-        if job_dir.exists() and any(p.name != "next.log" for p in job_dir.iterdir()) and not overwrite and not resume:
+        only_logs = job_dir.exists() and all(
+            p.is_dir() or p.name.endswith(".log") for p in job_dir.rglob("*"))  # só logs do next (raiz ou _trabalho/logs)
+        if job_dir.exists() and not only_logs and not overwrite and not resume:
             raise JobExistsError(
                 f"O diretório do job '{job_dir.as_posix()}' já existe e contém dados. "
                 f"Use overwrite=True (ou flag --overwrite no CLI) para reprocessar."
