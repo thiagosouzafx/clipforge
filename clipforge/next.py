@@ -125,6 +125,11 @@ def validate(job: Path) -> dict:
                    for e in Gatekeeper().validator.iter_errors(plan)]
     if schema_errs:
         errors["schema"] = schema_errs
+    from clipforge.production import validate_highlights
+    try:
+        validate_highlights(plan.get("clips", []))
+    except ValueError as err:
+        errors["destaques"] = [str(err)]
     for clip in plan.get("clips", []):
         if clip.get("status") == "withdrawn":
             continue

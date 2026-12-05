@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from pathlib import Path
+import json
 import os
 import subprocess
 import sys
@@ -231,6 +232,8 @@ class BatchRenderer:
                            and c.get("render_status") != "passed"]
             if not self._clips:
                 raise ValueError("Nenhum corte aprovado aguardando render.")
+            from .production import validate_highlights
+            validate_highlights(plan.get("clips", []))  # mesmo portão do render: falha aqui, legível, antes de começar
             cmd = [sys.executable, "-m", "clipforge.production", "produce-shortform",
                    "--job-dir", str(self.service.job_dir), "--workspace", str(self.service.workspace)]
             for cid in self._clips:
@@ -349,7 +352,26 @@ class BatchRenderer:
             "progress": self._progress(),
             "outputs": self.outputs(),
             "delivery_dir": str(self.delivery_dir()),
+            "error": self._last_error() if not running and self._code not in (None, 0) and not self._cancelled else None,
+            "clip_errors": {cid: (rows.get(cid) or {}).get("error") for cid in clips
+                            if (rows.get(cid) or {}).get("status") == "failed" and (rows.get(cid) or {}).get("error")},
         }
+
+    def _last_error(self) -> str | None:
+        """Motivo da falha em 1 linha, tirado do fim do log (o JSON {"error": ...} da produção ou a última linha)."""
+        try:
+            lines = self.log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-200:]
+        except OSError:
+            return None
+        for ln in reversed(lines):
+            ln = ln.strip()
+            if ln.startswith("{") and '"error"' in ln:
+                try:
+                    return str(json.loads(ln).get("error"))[:300]
+                except ValueError:
+                    pass
+        tail = [ln.strip() for ln in lines if ln.strip() and not ln.startswith("[")]
+        return tail[-1][:300] if tail else None
 
     def _progress(self) -> dict[str, Any] | None:
         f = work(self.service.job_dir, "render/render-progress.json")

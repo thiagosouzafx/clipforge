@@ -203,6 +203,8 @@ export interface RenderStatus {
   progress?: RenderProgress | null;
   outputs?: { id: string; title: string; url: string; path: string }[];
   delivery_dir?: string;
+  error?: string | null;
+  clip_errors?: Record<string, string>;
 }
 
 /** render-progress.json: progresso real por frame, escrito pelo produtor a cada ~0,5 s. */

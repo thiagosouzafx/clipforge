@@ -85,6 +85,8 @@ Para cada item de `subagents`:
 | Qualquer erro estranho de ambiente | `CF doctor` e siga a ação (→) de cada item vermelho. |
 | `next` devolve `error` com "Veja o final de ...log" | Leia só as últimas 30 linhas desse log e conte ao usuário o motivo em 1 frase. Não tente consertar código. |
 | `curate init`: "limites fora da fonte" ou "faltam ..." | Devolva o erro ao subagente que fez aquele item (passo 5 de Subagentes). |
+| `curate init` devolve `warnings` "repete o trecho de ..." | Um destaque repetiu um corte. Mande ao autor daquela voz o aviso (com o intervalo a evitar), salve a nova resposta em `autor-<voz>.json` e rode `CF curate replace-highlight --job-dir <job> --candidates <esse arquivo>`. |
+| Painel: "Render falhou ... : <motivo>" | O motivo já vem na mensagem. Se for de curadoria, rode `CF next --job-dir <job> --validate` e siga o que ele listar. Se for técnico, `CF doctor`. |
 | `curate review`: "corte não existe" | O subagente errou o id. Devolva a lista de ids do pacote e peça de novo. |
 | `curate creative`: "ênfase não encontrada" / "parágrafo ... palavras" | Rode `next` e dispare o novo prompt de criativo (ele traz os erros). |
 | Painel não abre | `CF panel --job-dir <job> --restart`. Se falhar, leia o arquivo de log que ele indicar. |

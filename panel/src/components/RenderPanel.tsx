@@ -115,8 +115,15 @@ export function RenderPanel({ initial, onFinished }: { initial: RenderStatus | n
             ? `Render cancelado. ${outputs.length} corte(s) prontos ficaram na entrega.`
             : st.returncode === 0
               ? `Render concluído: ${st.done}/${st.total}${p ? ` em ${fmtEta(p.elapsed_s)}` : ""}.`
-              : `Render falhou${st.failed.length ? ` em ${st.failed.join(", ")}` : ""}. Veja render-approved.log.`}
+              : `Render falhou${st.failed.length ? ` em ${st.failed.join(", ")}` : ""}: ${st.error ?? "motivo no render-approved.log"}`}
         </p>
+      )}
+      {!running && st.clip_errors && Object.keys(st.clip_errors).length > 0 && (
+        <ul className="space-y-0.5 text-[11px] text-discarded">
+          {Object.entries(st.clip_errors).map(([cid, msg]) => (
+            <li key={cid}>{cid}: {msg}</li>
+          ))}
+        </ul>
       )}
       {!running && outputs.length > 0 && (
         <ul className="max-h-40 space-y-0.5 overflow-y-auto">

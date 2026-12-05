@@ -217,6 +217,7 @@ def init(job: Path, candidates: list[dict[str, Any]], *, mode: str = "natural", 
         created.append(cid)
     if errors and not created:
         return {"ok": False, "errors": errors}
+    warnings = _duplicate_highlights([c for c in plan["clips"] if c["id"] in created], plan["clips"])
     Gatekeeper().validator.validate(plan)
     write(plan_path, plan)
     snapped = 0
@@ -225,7 +226,50 @@ def init(job: Path, candidates: list[dict[str, Any]], *, mode: str = "natural", 
             snapped = snap_plan_borders(plan_path, clip_ids=created, apply_changes=True)["updated"]
         except Exception as err:  # snap é melhoria; nunca bloqueia
             errors.append(f"snap acústico indisponível: {err}")
-    return {"ok": not errors, "created": created, "snapped": snapped, "errors": errors}
+    out = {"ok": not errors, "created": created, "snapped": snapped, "errors": errors}
+    if warnings:
+        out["warnings"] = warnings
+    return out
+
+
+def replace_highlight(job: Path, candidates: list[dict[str, Any]], **kw: Any) -> dict[str, Any]:
+    """Troca o destaque de uma voz por uma nova escolha do autor: o antigo sai do lote (withdrawn) e o novo entra."""
+    voices = {c.get("highlight") for c in candidates}
+    if len(candidates) != 1 or not voices <= set(VOICES):
+        return {"ok": False, "errors": ["use um arquivo autor-<voz>.json com UM item"]}
+    plan_path = job / "edit-plan.json"
+    plan = read(plan_path)
+    voice = candidates[0]["highlight"]
+    old = [c for c in plan["clips"] if (c.get("highlight") or {}).get("voice") == voice and c.get("status") != "withdrawn"]
+    for c in old:
+        c["status"], c["curation_status"] = "withdrawn", "rejected"
+    write(plan_path, plan)
+    res = init(job, candidates, **kw)
+    res["replaced"] = [c["id"] for c in old]
+    return res
+
+
+def _overlap(a: dict[str, Any], b: dict[str, Any]) -> float:
+    s0, e0 = float(a["source_start_seconds"]), float(a["source_end_seconds"])
+    s1, e1 = float(b["source_start_seconds"]), float(b["source_end_seconds"])
+    inter = max(0.0, min(e0, e1) - max(s0, s1))
+    return inter / max(1e-6, min(e0 - s0, e1 - s1))
+
+
+def _duplicate_highlights(new: list[dict[str, Any]], every: list[dict[str, Any]]) -> list[str]:
+    """Destaque que repete (>=80%) o trecho de outro corte quase sempre é rejeitado no B como duplicado."""
+    out = []
+    for h in new:
+        if not h.get("highlight"):
+            continue
+        for o in every:
+            if o["id"] != h["id"] and o.get("status") != "withdrawn" and _overlap(h, o) >= 0.8:
+                out.append(f"{h['id']} (autor {h['highlight']['voice']}) repete o trecho de {o['id']}: peça ao autor "
+                           f"outro momento (diga a ele para evitar {o['source_start_seconds']:.0f}–"
+                           f"{o['source_end_seconds']:.0f} s), salve em autor-{h['highlight']['voice']}.json e rode "
+                           f"'curate replace-highlight'.")
+                break
+    return out
 
 
 def review(job: Path, role: str, reviewer: str, verdicts: list[dict[str, Any]]) -> dict[str, Any]:
@@ -473,6 +517,9 @@ def main(argv: list[str] | None = None) -> int:
     c = sub.add_parser("creative")
     c.add_argument("--job-dir", type=Path, required=True)
     c.add_argument("--from", dest="src", type=Path, required=True)
+    r = sub.add_parser("replace-highlight")
+    r.add_argument("--job-dir", type=Path, required=True)
+    r.add_argument("--candidates", type=Path, required=True, help="autor-<voz>.json com a nova escolha")
     e = sub.add_parser("briefing")
     e.add_argument("--job-dir", type=Path, required=True)
     e.add_argument("--from", dest="src", type=Path, required=True)
@@ -485,6 +532,8 @@ def main(argv: list[str] | None = None) -> int:
         res = init(args.job_dir, load_candidates(args.candidates), mode=args.mode or dur.get("modo") or "natural",
                    min_s=args.min or dur.get("min") or 20, max_s=args.max or dur.get("max") or 75,
                    preferred=args.preferred or dur.get("alvo") or 45, snap=not args.no_snap)
+    elif args.cmd == "replace-highlight":
+        res = replace_highlight(args.job_dir, load_candidates([args.candidates]))
     elif args.cmd == "briefing":
         items, _ = read_items(args.src)
         res = briefing(args.job_dir, items[0] if items else {})

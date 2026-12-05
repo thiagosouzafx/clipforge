@@ -15,8 +15,11 @@ class EditTests(unittest.TestCase):
     def test_independent_voices_and_distinct_windows(self):
         clips = [candidate(i,voice) for i,voice in enumerate(("reporter","narrador","provocador"),1)]
         validate_highlights(clips)
+        validate_highlights(clips[:2])  # destaque rejeitado na curadoria não bloqueia os outros
+        dup = [dict(c) for c in clips]
+        dup[1].update(source_start_seconds=dup[0]["source_start_seconds"], source_end_seconds=dup[0]["source_end_seconds"])
         with self.assertRaises(ValueError):
-            validate_highlights(clips[:2])
+            validate_highlights(dup)
         clips[1]["highlight"]["creator_id"] = "1"
         with self.assertRaises(ValueError):
             validate_highlights(clips)

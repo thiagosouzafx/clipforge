@@ -124,3 +124,34 @@ def test_ingest_accepts_job_dir_with_only_next_logs(tmp_path):
     log.parent.mkdir(parents=True)
     log.write_text("x", encoding="utf-8")
     assert all(p.is_dir() or p.name.endswith(".log") for p in job.rglob("*"))
+
+
+def test_rejected_duplicate_highlights_do_not_block_render(tmp_path):
+    """Caso real (Codex, laudo-natel): os 3 destaques repetiam o trecho de cortes comuns, B rejeitou os 3 e o
+    render dos aprovados falhava com 'três recortes distintos'."""
+    from clipforge.production import validate_highlights
+    from clipforge.review_batch import BatchRenderer  # noqa: F401  (o mesmo portão roda no start do painel)
+
+    job = make_job(tmp_path)
+    cur = job / "_trabalho" / "curadoria"
+    cur.mkdir(parents=True)
+    (cur / "A.json").write_text('[{"title": "Comum", "start": 100.0, "end": 150.0, "central_idea": "x"}]',
+                                encoding="utf-8")
+    for v in ("reporter", "narrador", "provocador"):
+        (cur / f"autor-{v}.json").write_text('[{"title": "Mesmo trecho ' + v + '", "start": 100.0, "end": 151.0, '
+                                             '"central_idea": "x"}]', encoding="utf-8")
+    res = curate.init(job, curate.load_candidates([cur / "A.json"] + [cur / f"autor-{v}.json" for v in
+                                                                      ("reporter", "narrador", "provocador")]),
+                      snap=False)
+    assert len(res["warnings"]) == 3 and "repete o trecho" in res["warnings"][0]
+    ids = res["created"]
+    curate.review(job, "B", "b", [{"id": ids[0], "status": "passa"}] +
+                  [{"id": i, "status": "rejeitar", "note": "duplicado"} for i in ids[1:]])
+    plan = json.loads((job / "edit-plan.json").read_text(encoding="utf-8"))
+    validate_highlights(plan["clips"])  # antes: ValueError("Os destaques precisam de três recortes distintos.")
+    assert "destaques" not in nxt.validate(job)["errors"]
+
+    (cur / "autor-narrador.json").write_text('[{"title": "Outro momento", "start": 300.0, "end": 350.0, '
+                                             '"central_idea": "y"}]', encoding="utf-8")
+    rep = curate.replace_highlight(job, curate.load_candidates([cur / "autor-narrador.json"]), snap=False)
+    assert rep["ok"] and not rep.get("warnings")

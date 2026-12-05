@@ -402,16 +402,21 @@ def adaptive_props(clip, segments):
 
 
 def validate_highlights(clips):
-    specials = [clip for clip in clips if clip.get("highlight")]
+    """Regras dos destaques ATIVOS. Destaque rejeitado/retirado na curadoria não conta e não bloqueia o render
+    dos outros cortes (antes, 3 destaques rejeitados com o mesmo intervalo travavam o lote inteiro)."""
+    specials = [clip for clip in clips if clip.get("highlight") and clip.get("status") != "withdrawn"
+                and clip.get("curation_status") != "rejected"]
     if not specials:
         return
-    voices = {clip["highlight"]["voice"] for clip in specials}
-    creators = {clip["highlight"]["creator_id"].strip() for clip in specials}
-    if len(specials) != 3 or voices != {"reporter", "narrador", "provocador"} or len(creators) != 3 or "" in creators:
-        raise ValueError("Registre três destaques, com vozes e agentes autores distintos.")
-    windows = {(clip["source_start_seconds"], clip["source_end_seconds"]) for clip in specials}
-    if len(windows) != 3:
-        raise ValueError("Os destaques precisam de três recortes distintos.")
+    voices = [clip["highlight"].get("voice") for clip in specials]
+    creators = [str(clip["highlight"].get("creator_id") or "").strip() for clip in specials]
+    if len(set(voices)) != len(voices) or not set(voices) <= {"reporter", "narrador", "provocador"}:
+        raise ValueError("Destaques ativos precisam de vozes distintas (reporter, narrador, provocador).")
+    if len(set(creators)) != len(creators) or "" in creators:
+        raise ValueError("Destaques ativos precisam de agentes autores distintos.")
+    windows = [(clip["source_start_seconds"], clip["source_end_seconds"]) for clip in specials]
+    if len(set(windows)) != len(windows):
+        raise ValueError("Dois destaques ativos têm o mesmo intervalo; rejeite um deles na revisão.")
     for clip in specials:
         if clip.get("curation_status") == "passed" and not clip.get("presentation", {}).get("editStyle"):
             raise ValueError(f"{clip['id']}: destaque aprovado sem montagem dinâmica.")
