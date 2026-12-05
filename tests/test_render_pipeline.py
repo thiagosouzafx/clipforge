@@ -16,7 +16,20 @@ def test_remotion_flags_respect_profile(monkeypatch):
     monkeypatch.setattr(hardware, "profile", lambda ws=None: {
         "remotion_concurrency": 5, "remotion_gl": "angle", "remotion_hw": None,
         "overrides": {"concurrency": 5}})
-    assert hardware.remotion_flags() == ["--concurrency=5", "--gl=angle"]
+    assert hardware.remotion_flags() == ["--concurrency=5", "--offthreadvideo-cache-size-in-bytes=2000000000", "--gl=angle"]
+    safer = hardware.remotion_flags(safer=1)
+    assert "--concurrency=4" in safer and "--timeout=90000" in safer
+
+
+def test_transient_remotion_failure_is_readable_and_retried():
+    from clipforge.production import friendly_failure, is_transient_failure
+    esc = chr(27)
+    tail = (f"Rendered 234/906\n{esc}[90mCould not extract frame from compositor Error: Request closed{esc}[39m\n"
+            "An error occurred while rendering frame 234:\n Error  A delayRender() was called but not cleared after 28000ms")
+    msg = friendly_failure(tail)
+    assert "quadro 234" in msg and esc not in msg
+    assert is_transient_failure(ValueError(msg))
+    assert not is_transient_failure(ValueError("Fonte ou composição mudou durante a execução."))
 
 
 def test_render_progress_file(tmp_path: Path):

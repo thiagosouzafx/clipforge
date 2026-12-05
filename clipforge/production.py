@@ -203,16 +203,41 @@ def progress_run(command, workspace, log, progress=None):
                                 total=int((m or e).group(2)))
         code = proc.wait()
     if code:
-        tail = Path(log).read_text(encoding="utf-8", errors="replace")[-1600:]
-        raise ValueError(f"Falha de execução; log {log}: {tail}")
+        tail = Path(log).read_text(encoding="utf-8", errors="replace")[-6000:]
+        raise ValueError(f"{friendly_failure(tail)} (log: {log})")
+
+
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
+# Falha intermitente do extrator de quadros do Remotion (o processo "compositor" fecha no meio do render):
+# não depende do corte; refazer costuma passar.
+_TRANSIENT = ("Could not extract frame from compositor", "Request closed", "was called but not cleared after",
+              "Target closed", "Session closed", "Compositor exited")
+
+
+def friendly_failure(tail: str) -> str:
+    """Motivo de falha legível (sem cores ANSI nem pilha de código) para o painel e o log."""
+    text = _ANSI.sub("", tail)
+    frame = re.search(r"rendering frame (\d+)", text)
+    if any(t in text for t in _TRANSIENT):
+        at = f" no quadro {frame.group(1)}" if frame else ""
+        return (f"O Remotion travou ao ler o vídeo{at} (falha intermitente do extrator de quadros, não do corte). "
+                "Já tentei de novo sozinho; se persistir, feche outros programas pesados e renderize de novo.")
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    err = next((ln for ln in reversed(lines) if re.search(r"\b(Error|Erro|error:)", ln)), lines[-1] if lines else "")
+    return err[:300]
+
+
+def is_transient_failure(error: Exception) -> bool:
+    text = str(error)
+    return "extrator de quadros" in text or any(t in text for t in _TRANSIENT)
 
 
 def logged_run(command, workspace, log):
     with Path(log).open("a", encoding="utf-8") as output:
         result = subprocess.run(command, cwd=workspace, stdout=output, stderr=subprocess.STDOUT)
     if result.returncode:
-        tail = Path(log).read_text(encoding="utf-8", errors="replace")[-1600:]
-        raise ValueError(f"Falha de execução; log {log}: {tail}")
+        tail = Path(log).read_text(encoding="utf-8", errors="replace")[-6000:]
+        raise ValueError(f"{friendly_failure(tail)} (log: {log})")
 
 
 def material(workspace, item):
@@ -899,10 +924,22 @@ def run_batch(plan_path, spec_path, workspace, execute=False, bind=False, browse
                                         technical / "_calibracao", cwd=workspace)
                         with Path(log).open("a", encoding="utf-8") as fh:
                             fh.write(f"[hardware] calibração Remotion: {cal}" + chr(10))
-                    progress_run([node, str(cli), "render", entry, item["composition"], str(visual_render),
-                                "--props", str(props_path), *remotion_quality_flags(workspace), *remotion_flags(workspace), "--overwrite",
-                                "--public-dir", str(render_public), "--browser-executable", str(chromium)], workspace, log,
-                                 progress)
+                    render_cmd = [node, str(cli), "render", entry, item["composition"], str(visual_render),
+                                  "--props", str(props_path), *remotion_quality_flags(workspace), "--overwrite",
+                                  "--public-dir", str(render_public), "--browser-executable", str(chromium)]
+                    for attempt in range(3):
+                        try:
+                            progress_run([*render_cmd, *remotion_flags(workspace, safer=attempt)], workspace, log, progress)
+                            break
+                        except ValueError as err:
+                            if attempt == 2 or not is_transient_failure(err):
+                                raise
+                            # Falha intermitente do extrator de quadros: refaz com menos instâncias, cache menor e
+                            # prazo maior por quadro.
+                            with Path(log).open("a", encoding="utf-8") as fh:
+                                fh.write(f"[retry] tentativa {attempt + 2} após falha intermitente do Remotion" + chr(10))
+                            if progress:
+                                progress.stage(f"tentando de novo ({attempt + 2}/3)")
                     if progress:
                         progress.stage("áudio")
                     assemble_master_audio(

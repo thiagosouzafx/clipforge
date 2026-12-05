@@ -378,9 +378,15 @@ class BatchRenderer:
             ln = ln.strip()
             if ln.startswith("{") and '"error"' in ln:
                 try:
-                    return str(json.loads(ln).get("error"))[:300]
+                    data = json.loads(ln)
                 except ValueError:
-                    pass
+                    continue
+                if data.get("error"):
+                    return str(data["error"])[:300]
+                failed = [c for c in data.get("clips") or [] if c.get("status") == "failed"]
+                if failed:
+                    n = len(failed)
+                    return f"{n} corte{'s' if n > 1 else ''} falhou{'aram' if n > 1 else ''}; o motivo de cada um está abaixo."
         tail = [ln.strip() for ln in lines if ln.strip() and not ln.startswith("[")]
         return tail[-1][:300] if tail else None
 

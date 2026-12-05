@@ -289,14 +289,22 @@ def master_video_args(workspace: Path | str | None = None) -> list[str]:
     return encoder_args(profile(workspace)["encoder"], "master")
 
 
-def remotion_flags(workspace: Path | str | None = None) -> list[str]:
+def remotion_flags(workspace: Path | str | None = None, safer: int = 0) -> list[str]:
+    """Flags de execução do Remotion. safer>0 (nova tentativa após falha intermitente): menos instâncias,
+    cache de quadros limitado e prazo maior por quadro."""
     p = profile(workspace)
     # Ordem: override fixo > medida (calibração) > padrão provisório da máquina > estimativa por núcleos/RAM.
     conc = p["remotion_concurrency"] if p["overrides"].get("concurrency") else (
         calibrated_concurrency(workspace) or int(p["overrides"].get("concurrency_fallback") or p["remotion_concurrency"]))
-    flags = [f"--concurrency={conc}"]
+    if safer:
+        conc = max(1, conc - safer)
+    # Cache de quadros do extrator limitado: o padrão (metade da RAM livre) fazia o processo passar de 4 GB num corte
+    # de 1 min e disputar memória com o painel e o navegador.
+    flags = [f"--concurrency={conc}", f"--offthreadvideo-cache-size-in-bytes={1_000_000_000 if safer else 2_000_000_000}"]
     if p["remotion_gl"] != "default":
         flags.append(f"--gl={p['remotion_gl']}")
+    if safer:
+        flags.append("--timeout=90000")
     return flags
 
 
