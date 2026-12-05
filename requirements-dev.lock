@@ -1,0 +1,6 @@
+# ClipForge Development Lockfile (Python 3.12)
+# Registra as versões exatas para o ambiente de testes e desenvolvimento.
+# Instalação reproduzível portátil sem caminhos locais absolutos:
+#   pip install -r requirements-dev.lock
+
+-r requirements.lock

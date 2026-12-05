@@ -1,0 +1,44 @@
+# Técnico (consulte só quando o usuário perguntar ou algo falhar)
+
+## Pastas de um job
+```
+<job>/                 estado: source.json, transcript.json, map.md, briefing.json, edit-plan.json, dress.json…
+<job>/entrega/         o que se publica: "03 - Título.mp4", a capa .png e textos-para-postagem.txt
+<job>/_trabalho/       tudo que pode ser apagado e refeito: proxies, prévias, masters, renders técnicos,
+                       curadoria (prompts e respostas dos subagentes), logs, backups, histórico, áudio extraído
+```
+- Uma entrega nova move a anterior para `_trabalho/entregas-antigas/`.
+- Limpar: `CF clean --job-dir <job>` (mostra o tamanho e pede confirmação; `--yes` para não perguntar,
+  `--keep-history` para manter o desfazer). Ou o botão no painel. Só com o OK do usuário.
+- Job do formato antigo (pastas soltas na raiz): `CF migrate --job-dir <job>` (só move, não apaga).
+- Onde ficam os jobs: `clipforge.local.json` → `jobs_dir` na pasta do ClipForge (`python install.py --jobs-dir D:/jobs` muda).
+
+## Qualidade do render
+- O render nunca usa o proxy. O master sai da fonte original em resolução nativa (CRF 12) e o QC reprova se a
+  mídia não for esse master. Final: H.264 CRF 17, x264 medium, frames JPEG 95, AAC 192k, BT.709, 1080×1920 30 fps.
+- Fonte 1080p vira 9:16 recortando ~608×1080 e ampliando ~1,78×: fica um pouco mais macio que o original. Fonte 4K
+  resolve. Isso não é proxy.
+- QC automático: codecs, resolução, 30 fps, −14 LUFS ±1, pico ≤ −1 dBTP, sincronia A/V no início/meio/fim.
+
+## Hardware
+- `CF hardware` mostra o perfil. No 1º render da máquina o ClipForge mede quantas instâncias do Remotion rendem mais
+  (calibração, uma vez) e guarda em `~/.clipforge/hardware.json`.
+- `clipforge.hardware.yaml` (opcional, na pasta do ClipForge, não vai pro git): `concurrency: N` fixa;
+  `concurrency_fallback: N` vale até a calibração; `encoder:`, `gl:`.
+- O render é CPU (Chromium + x264). GPU quase parada é normal. NVENC exige driver recente (GTX 10xx não serve com
+  o ffmpeg atual).
+
+## Comandos avançados (só se o usuário pedir)
+| Pedido | Comando |
+| --- | --- |
+| Só um trecho de um vídeo do YouTube | `CF next --input "<url>" --run --ingest-args="--section 12:00-40:00"` |
+| Copiar a entrega para outra pasta | `CF delivery --plan <job>/edit-plan.json --output-dir "<destino>"` |
+| Ver o estado da curadoria | `CF curate status --job-dir <job>` |
+| Validar a curadoria | `CF next --job-dir <job> --validate` |
+| Texto literal de um trecho | `CF evidence window --transcript <job>/transcript.json --start S --end E [--words]` |
+| Achar uma frase | `CF evidence find --transcript <job>/transcript.json --phrase "..."` |
+| Baixar/verificar modelos | `CF setup-models` / `CF setup-models --check` |
+| Verificar a instalação | `CF doctor` |
+
+Logs: `<job>/_trabalho/logs/next.log` (pipeline), `_trabalho/logs/review_panel.err.log` (painel),
+`_trabalho/render/render-approved.log` (render). Leia só o final.

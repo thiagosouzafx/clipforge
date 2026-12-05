@@ -1,0 +1,627 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { ClipWords, Gap, Joins, Wave, ZoomSegment } from "../api";
+import { fmtTime } from "../api";
+import { cn } from "../lib";
+import type { TranscriptAction } from "./Transcript";
+
+export interface Span {
+  start: number;
+  end: number;
+}
+
+interface Props {
+  words: ClipWords;
+  wave: Wave | null;
+  busy: boolean;
+  /** Frame atual do player (tempo do resultado). */
+  getFrame: () => number;
+  onSeek: (outputSec: number) => void;
+  onAction: (a: TranscriptAction) => void;
+  hover: Span | null;
+  onHover: (s: Span | null) => void;
+  zoomSegments: ZoomSegment[];
+  joins: Joins;
+}
+
+const FPS = 30;
+const fmtS = (s: number) => `${s.toFixed(1).replace(".", ",")} s`;
+
+/** Tempo da fonte → tempo do resultado (null se cai numa lacuna). */
+function srcToOut(ranges: Span[], t: number): number | null {
+  let cur = 0;
+  for (const r of ranges) {
+    if (t >= r.start && t <= r.end) return cur + t - r.start;
+    cur += r.end - r.start;
+  }
+  return null;
+}
+
+/** Tempo do resultado → tempo da fonte. */
+function outToSrc(ranges: Span[], t: number): number {
+  let cur = 0;
+  for (const r of ranges) {
+    const d = r.end - r.start;
+    if (t <= cur + d) return r.start + Math.max(0, t - cur);
+    cur += d;
+  }
+  return ranges.length ? ranges[ranges.length - 1].end : 0;
+}
+
+/**
+ * Linha do tempo do corte: trechos mantidos com a waveform, silêncios removidos e cortes à mão como lacunas
+ * hachuradas, bordas arrastáveis e playhead sincronizado com o player. "Resultado" colapsa as lacunas.
+ */
+export function Timeline({ words, wave, busy, getFrame, onSeek, onAction, hover, onHover, zoomSegments, joins }: Props) {
+  const [mode, setMode] = useState<"fonte" | "resultado">("fonte");
+  const [zoom, setZoom] = useState(1);
+  const [pause, setPause] = useState(words.silences.min_pause_ms);
+  const [drag, setDrag] = useState<{ edge: "start" | "end"; t: number } | null>(null);
+  const [selected, setSelected] = useState<number | null>(null);
+  const [gapDrag, setGapDrag] = useState<{ g: Gap; edge: "start" | "end"; t: number } | null>(null);
+  const [jms, setJms] = useState(joins.ms);
+  useEffect(() => setJms(joins.ms), [joins.ms, words.clip_id]);
+  const scroller = useRef<HTMLDivElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const playhead = useRef<HTMLDivElement>(null);
+  const [viewW, setViewW] = useState(800);
+
+  useEffect(() => setPause(words.silences.min_pause_ms), [words.silences.min_pause_ms, words.clip_id]);
+  const [keep, setKeep] = useState(words.silences.min_keep_ms ?? 0);
+  useEffect(() => setKeep(words.silences.min_keep_ms ?? 0), [words.silences.min_keep_ms, words.clip_id]);
+  const sil = (patch: { enabled?: boolean; min_pause_ms?: number; min_keep_ms?: number }) =>
+    onAction({ kind: "silences", enabled: patch.enabled ?? true, min_pause_ms: patch.min_pause_ms ?? pause, min_keep_ms: patch.min_keep_ms ?? keep });
+  useEffect(() => setSelected(null), [words]);
+
+  const ranges = words.ranges;
+  const [w0, w1] = words.window;
+  const s = ranges[0]?.start ?? w0;
+  const e = ranges[ranges.length - 1]?.end ?? w1;
+  const total = words.total;
+  const domain = mode === "fonte" ? w1 - w0 : total;
+  const pps = (Math.max(200, viewW - 2) / Math.max(1, domain)) * zoom;
+  const width = Math.max(viewW - 2, domain * pps);
+  const silences = words.gaps.filter((g) => g.kind === "silence");
+  const manual = words.gaps.filter((g) => g.kind === "manual");
+  const removed = words.gaps.reduce((a, g) => a + g.dur, 0);
+
+  const x = useCallback(
+    (t: number) => (mode === "fonte" ? (t - w0) * pps : (srcToOut(ranges, t) ?? 0) * pps),
+    [mode, w0, pps, ranges],
+  );
+
+  const outOf = (t: number) => {
+    let cur = 0;
+    for (const r of ranges) {
+      if (t < r.start) return cur;
+      if (t <= r.end) return cur + t - r.start;
+      cur += r.end - r.start;
+    }
+    return cur;
+  };
+
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setViewW(el.clientWidth));
+    ro.observe(el);
+    setViewW(el.clientWidth);
+    return () => ro.disconnect();
+  }, []);
+
+  // Waveform: em "fonte" toda a janela (mantido claro, removido/fora escuro); em "resultado" só o que fica.
+  useEffect(() => {
+    const c = canvas.current;
+    if (!c) return;
+    const dpr = window.devicePixelRatio || 1;
+    const h = c.clientHeight;
+    c.width = Math.ceil(width * dpr);
+    c.height = Math.ceil(h * dpr);
+    const ctx = c.getContext("2d")!;
+    ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, width, h);
+    for (const r of ranges) {
+      ctx.fillStyle = "rgba(237,237,239,0.06)";
+      ctx.fillRect(x(r.start), 0, Math.max(1, x(r.end) - x(r.start)), h);
+    }
+    if (!wave || !wave.max.length) return;
+    const peak = Math.max(0.01, ...wave.max);
+    const keep = (t: number) => ranges.some((r) => t >= r.start && t <= r.end);
+    const step = 2;
+    for (let px = 0; px < width; px += step) {
+      const t = mode === "fonte" ? w0 + px / pps : outToSrc(ranges, px / pps);
+      const i = Math.floor((t - wave.start) * wave.peaksPerSec);
+      const v = i >= 0 && i < wave.max.length ? wave.max[i] / peak : 0;
+      const bar = Math.max(1, v * (h - 8));
+      const inside = keep(t);
+      ctx.fillStyle = inside ? "rgba(237,237,239,0.62)" : "#2A2A30";
+      ctx.fillRect(px, (h - bar) / 2, step - 0.5, bar);
+    }
+  }, [wave, ranges, width, pps, mode, w0, x]);
+
+  // Playhead: lê o frame do player a cada quadro; rola a faixa junto quando o tempo anda.
+  useEffect(() => {
+    let raf = 0;
+    let last = -1;
+    const tick = () => {
+      const f = getFrame();
+      const outSec = f / FPS;
+      const px = mode === "fonte" ? x(outToSrc(ranges, outSec)) : outSec * pps;
+      if (playhead.current) playhead.current.style.transform = `translateX(${px}px)`;
+      const el = scroller.current;
+      if (el && f !== last && last !== -1 && (px < el.scrollLeft + 24 || px > el.scrollLeft + el.clientWidth - 24)) {
+        el.scrollLeft = Math.max(0, px - el.clientWidth * 0.3);
+      }
+      last = f;
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [getFrame, mode, x, pps, ranges]);
+
+  // Ctrl+rolagem: zoom ancorado no mouse.
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const onWheel = (ev: WheelEvent) => {
+      if (!ev.ctrlKey && !ev.metaKey) return;
+      ev.preventDefault();
+      const rect = el.getBoundingClientRect();
+      const mx = ev.clientX - rect.left;
+      const anchor = (el.scrollLeft + mx) / width;
+      setZoom((z) => {
+        const nz = Math.min(16, Math.max(1, z * (ev.deltaY < 0 ? 1.25 : 0.8)));
+        requestAnimationFrame(() => {
+          el.scrollLeft = anchor * Math.max(viewW - 2, domain * (Math.max(200, viewW - 2) / Math.max(1, domain)) * nz) - mx;
+        });
+        return nz;
+      });
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [width, viewW, domain]);
+
+  // Del remove o trecho mantido selecionado.
+  useEffect(() => {
+    if (selected === null) return;
+    const onKey = (ev: KeyboardEvent) => {
+      if ((ev.target as HTMLElement).closest("textarea, input")) return;
+      if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      if (ev.key === "Delete" || ev.key === "Backspace") {
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        const r = ranges[selected];
+        if (r && ranges.length > 1) onAction({ kind: "span", start: r.start, end: r.end, remove: true });
+      } else if (ev.key.toLowerCase() === "z") {
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        const r = ranges[selected];
+        if (r && !busy) onAction({ kind: "zoomseg", start: r.start, end: r.end });
+      } else if (ev.key === "Escape") setSelected(null);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [selected, ranges, onAction, busy]);
+
+  // Bordas: arrastar em "fonte", com snap no início/fim da palavra mais próxima.
+  const snap = (edge: "start" | "end", t: number) => {
+    let best = t;
+    let bestD = 0.35;
+    for (const w of words.words) {
+      const c = edge === "start" ? w.start : w.end;
+      const d = Math.abs(c - t);
+      if (d < bestD) {
+        bestD = d;
+        best = c;
+      }
+    }
+    return best;
+  };
+  const startDrag = (edge: "start" | "end") => (ev: React.PointerEvent) => {
+    if (busy || mode !== "fonte") return;
+    ev.stopPropagation();
+    (ev.target as HTMLElement).setPointerCapture(ev.pointerId);
+    setDrag({ edge, t: edge === "start" ? s : e });
+  };
+  const moveDrag = (ev: React.PointerEvent) => {
+    if (!drag || !scroller.current) return;
+    const rect = scroller.current.getBoundingClientRect();
+    const t = w0 + (ev.clientX - rect.left + scroller.current.scrollLeft) / pps;
+    const lim = drag.edge === "start" ? Math.min(t, e - 1) : Math.max(t, s + 1);
+    setDrag({ ...drag, t: snap(drag.edge, Math.max(w0, Math.min(w1, lim))) });
+  };
+  const endDrag = () => {
+    if (!drag) return;
+    const moved = Math.abs(drag.t - (drag.edge === "start" ? s : e)) > 0.02;
+    if (moved) onAction({ kind: "edges", [drag.edge]: drag.t } as TranscriptAction);
+    setDrag(null);
+  };
+
+  // Bordas das lacunas: arrastar estende/encolhe o trecho removido. Snap na palavra (fim/início) ou, sem palavra
+  // perto, no ponto mais baixo da energia; Shift desliga o snap.
+  const snapGap = (edge: "start" | "end", t: number, free: boolean) => {
+    if (free) return t;
+    let best: number | null = null;
+    let bestD = 0.08;
+    for (const w of words.words) {
+      const c = edge === "start" ? w.end : w.start;
+      const d = Math.abs(c - t);
+      if (d < bestD) {
+        bestD = d;
+        best = c;
+      }
+    }
+    if (best !== null) return best;
+    if (wave && wave.max.length) {
+      const i0 = Math.floor((t - 0.05 - wave.start) * wave.peaksPerSec);
+      const i1 = Math.ceil((t + 0.05 - wave.start) * wave.peaksPerSec);
+      let bi = -1;
+      for (let i = Math.max(0, i0); i <= Math.min(wave.max.length - 1, i1); i++) if (bi < 0 || wave.max[i] < wave.max[bi]) bi = i;
+      if (bi >= 0) return wave.start + (bi + 0.5) / wave.peaksPerSec;
+    }
+    return t;
+  };
+  const startGapDrag = (g: Gap, edge: "start" | "end") => (ev: React.PointerEvent) => {
+    if (busy || mode !== "fonte") return;
+    ev.stopPropagation();
+    ev.preventDefault();
+    (ev.target as HTMLElement).setPointerCapture(ev.pointerId);
+    setGapDrag({ g, edge, t: edge === "start" ? g.start : g.end });
+  };
+  const moveGapDrag = (ev: React.PointerEvent) => {
+    if (!gapDrag || !scroller.current) return false;
+    const rect = scroller.current.getBoundingClientRect();
+    const raw = w0 + (ev.clientX - rect.left + scroller.current.scrollLeft) / pps;
+    const { g, edge } = gapDrag;
+    // Não atravessa a lacuna vizinha nem fecha a própria.
+    const prev = words.gaps.filter((o) => o.end <= g.start).pop();
+    const next = words.gaps.find((o) => o.start >= g.end);
+    const lo = edge === "start" ? (prev ? prev.end + 0.12 : s + 0.12) : g.start + 0.05;
+    const hi = edge === "start" ? g.end - 0.05 : next ? next.start - 0.12 : e - 0.12;
+    setGapDrag({ ...gapDrag, t: Math.max(lo, Math.min(hi, snapGap(edge, raw, ev.shiftKey))) });
+    return true;
+  };
+  const endGapDrag = () => {
+    if (!gapDrag) return false;
+    const { g, edge, t } = gapDrag;
+    setGapDrag(null);
+    if (Math.abs(t - (edge === "start" ? g.start : g.end)) > 0.015) {
+      onAction({
+        kind: "gap",
+        start: g.start,
+        end: g.end,
+        new_start: edge === "start" ? t : g.start,
+        new_end: edge === "end" ? t : g.end,
+      });
+    }
+    return true;
+  };
+
+  const gapTitle = (g: Gap) =>
+    `${g.kind === "silence" ? "Silêncio removido" : "Removido à mão"} · ${fmtS(g.dur)} · clique para restaurar`;
+  const restore = (g: Gap) => !busy && onAction({ kind: "span", start: g.start, end: g.end, remove: false });
+
+  const ds = drag?.edge === "start" ? drag.t : s;
+  const de = drag?.edge === "end" ? drag.t : e;
+
+  return (
+    <div className="flex flex-col border-t border-border bg-surface">
+      <div className="flex min-h-8 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-1 text-[12px]">
+        <div className="flex h-6 overflow-hidden rounded-[6px] border border-border">
+          {(["fonte", "resultado"] as const).map((m, i) => (
+            <button
+              key={m}
+              onClick={() => setMode(m)}
+              className={cn("px-2", i > 0 && "border-l border-border", mode === m ? "bg-surface-2 text-fg" : "text-muted hover:text-fg")}
+            >
+              {m === "fonte" ? "Fonte" : "Resultado"}
+            </button>
+          ))}
+        </div>
+        <span className="truncate whitespace-nowrap text-fg tabular-nums" title="Silêncios removidos · tempo cortado · duração final">
+          <span className="text-silence">■</span> {silences.length} silêncio{silences.length === 1 ? "" : "s"}
+          {manual.length > 0 && (
+            <>
+              {" "}
+              · <span className="text-cut">■</span> {manual.length} à mão
+            </>
+          )}
+          {(words.silences.ignored ?? 0) > 0 && (
+            <span className="text-muted" title="Pausas que o filtro de duração não cortou (remoção curta demais ou trecho entre cortes abaixo do mínimo)">
+              {" "}
+              · {words.silences.ignored} ignorada{words.silences.ignored === 1 ? "" : "s"}
+            </span>
+          )}
+          <span className="text-muted"> · −{fmtS(removed)} · </span>
+          {fmtS(total)} finais
+        </span>
+        {selected !== null && ranges[selected] && (
+          <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
+            <span className="text-muted">Trecho:</span>
+            {(() => {
+              const r = ranges[selected];
+              const on = zoomSegments.some((z) => (r.start + r.end) / 2 >= z.sourceStart && (r.start + r.end) / 2 <= z.sourceEnd);
+              return (
+                <button
+                  disabled={busy}
+                  onClick={() => onAction({ kind: "zoomseg", start: r.start, end: r.end })}
+                  className={cn(
+                    "h-6 rounded-[6px] border px-2 disabled:opacity-50",
+                    on ? "border-accent bg-surface-2 text-fg" : "border-border text-muted hover:text-fg",
+                  )}
+                  title="Punch-in neste trecho, com a âncora do zoom (tecla Z)"
+                >
+                  {on ? "✓ Ênfase" : "Ênfase"} <span className="text-[10px] text-muted">Z</span>
+                </button>
+              );
+            })()}
+            <button
+              disabled={busy || ranges.length < 2}
+              onClick={() => {
+                const r = ranges[selected];
+                onAction({ kind: "span", start: r.start, end: r.end, remove: true });
+              }}
+              className="h-6 rounded-[6px] border border-border px-2 text-muted hover:text-fg disabled:opacity-50"
+              title="Remover este trecho (Del)"
+            >
+              Remover <span className="text-[10px]">Del</span>
+            </button>
+          </div>
+        )}
+        <div className="ml-auto flex shrink-0 items-center gap-2 whitespace-nowrap">
+          <label className="flex items-center gap-1.5 text-muted" title="J-cut: a fala do próximo trecho começa antes da imagem trocar. L-cut: a imagem troca antes e a fala anterior termina sobre ela.">
+            Emenda
+            <select
+              value={joins.mode}
+              disabled={busy}
+              onChange={(ev) => onAction({ kind: "joins", mode: ev.target.value as Joins["mode"], ms: jms || 160 })}
+              className="h-6 rounded-[6px] border border-border bg-bg px-1 text-fg"
+            >
+              <option value="none">Seca</option>
+              <option value="j">J-cut</option>
+              <option value="l">L-cut</option>
+            </select>
+          </label>
+          {joins.mode !== "none" && (
+            <>
+              <input
+                type="range"
+                min={0}
+                max={400}
+                step={10}
+                value={jms}
+                disabled={busy}
+                onChange={(ev) => setJms(Number(ev.target.value))}
+                onPointerUp={() => jms !== joins.ms && onAction({ kind: "joins", mode: joins.mode, ms: jms })}
+                onKeyUp={() => jms !== joins.ms && onAction({ kind: "joins", mode: joins.mode, ms: jms })}
+                className="w-20 accent-[#F5A524]"
+                aria-label="Duração do J/L-cut"
+              />
+              <span className="w-12 text-muted tabular-nums">{jms} ms</span>
+            </>
+          )}
+          <span className="h-4 w-px bg-border" />
+          <label className="flex cursor-pointer items-center gap-1.5 text-fg">
+            <input
+              type="checkbox"
+              className="accent-[#F5A524]"
+              checked={words.silences.enabled}
+              disabled={busy}
+              onChange={(ev) => sil({ enabled: ev.target.checked })}
+            />
+            Cortar pausas ≥
+          </label>
+          <input
+            type="range"
+            min={200}
+            max={1500}
+            step={50}
+            value={pause}
+            disabled={busy || !words.silences.enabled}
+            onChange={(ev) => setPause(Number(ev.target.value))}
+            onPointerUp={() => pause !== words.silences.min_pause_ms && sil({})}
+            onKeyUp={() => pause !== words.silences.min_pause_ms && sil({})}
+            className="w-24 accent-[#F5A524]"
+            aria-label="Pausa mínima removida"
+          />
+          <span className="w-12 text-muted tabular-nums">{pause} ms</span>
+          <span className="text-muted" title="Trecho mínimo mantido entre dois cortes: abaixo disso o filtro junta as remoções ou desfaz a menor (nunca corta palavra)">
+            Trecho ≥
+          </span>
+          <input
+            type="range"
+            min={0}
+            max={1500}
+            step={50}
+            value={keep}
+            disabled={busy || !words.silences.enabled}
+            onChange={(ev) => setKeep(Number(ev.target.value))}
+            onPointerUp={() => keep !== (words.silences.min_keep_ms ?? 0) && sil({})}
+            onKeyUp={() => keep !== (words.silences.min_keep_ms ?? 0) && sil({})}
+            className="w-20 accent-[#F5A524]"
+            aria-label="Trecho mínimo entre cortes"
+          />
+          <span className="w-12 text-muted tabular-nums">{keep} ms</span>
+          <span className="hidden text-[11px] text-muted 2xl:inline">Ctrl+rolagem: zoom</span>
+        </div>
+      </div>
+
+      <div
+        ref={scroller}
+        className={cn("relative mx-4 mb-2 h-14 overflow-x-auto overflow-y-hidden rounded-[6px] border border-border bg-bg", busy && "opacity-70")}
+        onPointerMove={(ev) => moveGapDrag(ev) || moveDrag(ev)}
+        onPointerUp={() => endGapDrag() || endDrag()}
+      >
+        <div className="relative h-full" style={{ width }}>
+          <canvas ref={canvas} className="absolute inset-0 h-full" style={{ width }} />
+
+          {mode === "fonte" && (
+            <>
+              {/* Fora das bordas */}
+              <div className="pointer-events-none absolute inset-y-0 left-0 bg-bg/70" style={{ width: Math.max(0, x(ds)) }} />
+              <div className="pointer-events-none absolute inset-y-0 right-0 bg-bg/70" style={{ left: x(de) }} />
+              {/* Trechos mantidos: clique = tocar daqui; Alt+clique remove; selecionado + Del remove */}
+              {ranges.map((r, i) => (
+                <div
+                  key={`r${i}`}
+                  className={cn("absolute inset-y-0 cursor-pointer", selected === i && "outline outline-1 -outline-offset-1 outline-accent")}
+                  style={{ left: x(r.start), width: Math.max(1, x(r.end) - x(r.start)) }}
+                  onMouseEnter={() => onHover({ start: r.start, end: r.end })}
+                  onMouseLeave={() => onHover(null)}
+                  onClick={(ev) => {
+                    const rect = scroller.current!.getBoundingClientRect();
+                    const t = w0 + (ev.clientX - rect.left + scroller.current!.scrollLeft) / pps;
+                    if (ev.altKey) {
+                      if (!busy && ranges.length > 1) onAction({ kind: "span", start: r.start, end: r.end, remove: true });
+                      return;
+                    }
+                    setSelected(i);
+                    const o = srcToOut(ranges, t);
+                    if (o !== null) onSeek(o);
+                  }}
+                  title="Clique: selecionar e tocar daqui · Z: ênfase (zoom) · Alt+clique ou Del: remover"
+                />
+              ))}
+              {/* Lacunas: silêncio e corte à mão */}
+              {words.gaps.map((g) => {
+                const live = gapDrag && gapDrag.g.start === g.start ? gapDrag : null;
+                const gs = live?.edge === "start" ? live.t : g.start;
+                const ge = live?.edge === "end" ? live.t : g.end;
+                const gx = x(gs);
+                const gw = Math.max(3, x(ge) - gx);
+                const tone = g.kind === "silence" ? "bg-silence" : "bg-cut";
+                return (
+                  <div key={`g${g.start}`} className="group absolute inset-y-0" style={{ left: gx, width: gw }}>
+                    <button
+                      disabled={busy}
+                      onClick={() => restore(g)}
+                      onMouseEnter={() => onHover({ start: g.start, end: g.end })}
+                      onMouseLeave={() => onHover(null)}
+                      title={`${gapTitle(g)}${g.adjusted ? " · borda ajustada à mão" : ""} · arraste as bordas para ajustar (Shift: sem encaixe)`}
+                      className={cn(
+                        "absolute inset-0 flex items-end justify-center pb-0.5",
+                        g.kind === "silence" ? "hatch-silence" : "hatch-cut",
+                        g.adjusted
+                          ? cn("border-x-2", g.kind === "silence" ? "border-silence" : "border-cut")
+                          : cn("border-x", g.kind === "silence" ? "border-silence/70" : "border-cut/70"),
+                      )}
+                    >
+                      {gw >= 30 && (
+                        <span className={cn("rounded-[3px] bg-bg/80 px-1 text-[10px] leading-3 tabular-nums", g.kind === "silence" ? "text-silence" : "text-cut")}>
+                          {fmtS(Math.max(0, ge - gs))}
+                        </span>
+                      )}
+                    </button>
+                    {(["start", "end"] as const).map((edge) => (
+                      <div
+                        key={edge}
+                        role="slider"
+                        aria-label={edge === "start" ? "Início da pausa removida" : "Fim da pausa removida"}
+                        aria-valuenow={edge === "start" ? gs : ge}
+                        onPointerDown={startGapDrag(g, edge)}
+                        className={cn(
+                          "absolute inset-y-0 z-10 w-2 cursor-ew-resize",
+                          edge === "start" ? "-left-1" : "-right-1",
+                          live?.edge === edge ? "opacity-100" : "opacity-0 group-hover:opacity-100",
+                        )}
+                        title="Arraste para ajustar a pausa removida (Shift: sem encaixe)"
+                      >
+                        <div className={cn("mx-auto h-full w-[3px] rounded-[2px]", tone)} />
+                      </div>
+                    ))}
+                    {live && (
+                      <span className="absolute -top-0.5 left-1 z-20 rounded-[3px] bg-fg px-1 text-[10px] text-bg tabular-nums">
+                        {fmtS(Math.max(0, ge - gs))}
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
+              {/* Bordas arrastáveis */}
+              {(["start", "end"] as const).map((edge) => (
+                <div
+                  key={edge}
+                  role="slider"
+                  aria-label={edge === "start" ? "Início do corte" : "Fim do corte"}
+                  aria-valuenow={edge === "start" ? ds : de}
+                  onPointerDown={startDrag(edge)}
+                  className="absolute inset-y-0 z-10 flex w-2.5 -translate-x-1/2 cursor-ew-resize items-center justify-center"
+                  style={{ left: x(edge === "start" ? ds : de) }}
+                  title="Arraste para mudar a borda (encaixa na palavra)"
+                >
+                  <div className="h-full w-[3px] rounded-[2px] bg-accent" />
+                  {drag?.edge === edge && (
+                    <span className="absolute -top-0.5 left-2 rounded-[3px] bg-accent px-1 text-[10px] text-bg tabular-nums">
+                      {fmtTime(drag.t)}
+                    </span>
+                  )}
+                </div>
+              ))}
+            </>
+          )}
+
+          {mode === "resultado" && (
+            <>
+              <div
+                className="absolute inset-0 cursor-pointer"
+                onClick={(ev) => {
+                  const rect = scroller.current!.getBoundingClientRect();
+                  onSeek((ev.clientX - rect.left + scroller.current!.scrollLeft) / pps);
+                }}
+              />
+              {words.gaps.map((g) => (
+                <button
+                  key={`j${g.start}`}
+                  disabled={busy}
+                  onClick={() => restore(g)}
+                  onMouseEnter={() => onHover({ start: g.start, end: g.end })}
+                  onMouseLeave={() => onHover(null)}
+                  title={gapTitle(g)}
+                  className="group absolute inset-y-0 w-2 -translate-x-1/2"
+                  style={{ left: g.t * pps }}
+                >
+                  <span className={cn("mx-auto block h-full w-[2px]", g.kind === "silence" ? "bg-silence" : "bg-cut")} />
+                  {zoom * (viewW / Math.max(1, total)) * 0.8 > 20 && (
+                    <span
+                      className={cn(
+                        "absolute top-0.5 left-1.5 rounded-[3px] bg-bg/80 px-1 text-[10px] leading-3 tabular-nums",
+                        g.kind === "silence" ? "text-silence" : "text-cut",
+                      )}
+                    >
+                      −{fmtS(g.dur)}
+                    </span>
+                  )}
+                </button>
+              ))}
+            </>
+          )}
+
+          {zoomSegments.map((z) => {
+            const a = mode === "fonte" ? x(z.sourceStart) : (srcToOut(ranges, z.sourceStart) ?? outOf(z.sourceStart)) * pps;
+            const b = mode === "fonte" ? x(z.sourceEnd) : (srcToOut(ranges, z.sourceEnd) ?? outOf(z.sourceEnd)) * pps;
+            return (
+              <div
+                key={`z${z.sourceStart}`}
+                className="pointer-events-none absolute top-0 z-[5] h-1.5 rounded-b-[2px] bg-accent"
+                style={{ left: a, width: Math.max(4, b - a) }}
+                title="Ênfase (zoom)"
+              >
+                <span className="absolute top-1.5 left-0.5 text-[9px] font-semibold leading-none text-accent">Z</span>
+              </div>
+            );
+          })}
+          {hover && (
+            <div
+              className="pointer-events-none absolute inset-y-0 bg-accent/15 ring-1 ring-accent/60 ring-inset"
+              style={
+                mode === "fonte"
+                  ? { left: x(hover.start), width: Math.max(2, x(hover.end) - x(hover.start)) }
+                  : { left: (srcToOut(ranges, hover.start) ?? 0) * pps, width: Math.max(2, (hover.end - hover.start) * pps) }
+              }
+            />
+          )}
+          <div ref={playhead} className="pointer-events-none absolute inset-y-0 left-0 z-20 w-px bg-accent" />
+        </div>
+      </div>
+    </div>
+  );
+}

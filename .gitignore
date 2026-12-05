@@ -1,0 +1,52 @@
+# Ambiente e dependências (o install.py recria)
+.venv/
+node_modules/
+.remotion/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.cache/
+cache/
+
+# Modelos baixados pelo setup-models (o YOLO pequeno fica em vendor/models e vai no git)
+/models/
+/weights/
+
+# Dados de trabalho: jobs, renders e mídia gerada
+/jobs/
+_trabalho/
+/renders/
+/output/
+/temp/
+/scratch/
+public/production/
+public/preview/
+public/proxies/
+public/assets/
+public/longform/
+public/mattes/
+public/sfx/clip-*.wav
+public/sfx/*.sfx.json
+*.mp4
+*.mov
+*.mkv
+*.wav
+!public/sfx/*.mp3
+
+# Configuração e segredos desta máquina
+.env
+.env.*
+!.env.example
+clipforge.local.json
+clipforge.hardware.yaml
+
+# Fonte comercial (copiar manualmente; ver README)
+public/fonts/Widescreen-Ex-*.ttf
+public/fonts/ivpcast/
+
+# Editor/SO
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

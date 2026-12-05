@@ -1,0 +1,1334 @@
+"""Edição de cortes sem renderizar MP4: "dress" automático e ajustes do painel de revisão.
+
+O estado editável de um corte é o edit-plan.json (presentation) mais o preview/<id>/edl.json
+(intervalos já sem silêncios). Daqui saem as legendas, o edit-data e as props da prévia ao vivo;
+o cut.mp4 só é montado na hora do render (production.produce_shortform_batch), a partir do mesmo edl.json.
+"""
+
+from __future__ import annotations
+
+import argparse
+from contextlib import contextmanager
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+import json
+import re
+from pathlib import Path
+import sys
+import threading
+import time
+from typing import Any
+
+import yaml
+
+from .jobpaths import work
+from .caption_director import export_shortform_caption_data, extract_output_words_from_clip
+from .gatekeeper import Gatekeeper, editorial_digest
+from .nle_session import (
+    HOOK_MODEL_TO_SHORTFORM,
+    SHORTFORM_TO_CLIPFORGE_CAP,
+    SHORTFORM_TO_HOOK_MODEL,
+    _merge_manual_visuals,
+    _resolve_clip_ranges,
+    build_shortform_edit_data,
+    gen_waveform,
+    style_from_presentation,
+)
+from .runtime import operation_lock, read_json, write_json
+from . import joins as joins_mod
+from . import pauses
+from .speech_regions import snap_range_to_speech
+from .studio import generate_single_proxy, load_proxy_manifest, save_proxy_manifest
+
+REPO = Path(__file__).resolve().parent.parent
+PRESETS_DIR = REPO / "presets"
+DEFAULT_PRESET = "ivp-culto"
+META_FILE = "edit-meta.json"
+FPS = 30
+PROXY_HEADROOM = 12.0  # folga do proxy para estender bordas sem regerar
+WORKERS = 3
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+# --------------------------------------------------------------------------- preset
+
+def load_preset(job: Path, name: str | None = None) -> dict[str, Any]:
+    """Preset do canal: o nome vem do argumento, do dress.json do job ou do padrão."""
+    dress_file = job / "dress.json"
+    if name is None and dress_file.is_file():
+        name = read_json(dress_file).get("preset")
+    name = name or DEFAULT_PRESET
+    path = PRESETS_DIR / f"{name}.yaml"
+    if not path.is_file():
+        raise ValueError(f"Preset '{name}' ausente em {PRESETS_DIR}.")
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    panel = data.pop("panel", None) or {}
+    if panel.get("style"):
+        st = dict(data.get("style") or {})
+        st.update({k: v for k, v in panel["style"].items() if k != "elements"})
+        st["elements"] = {**(st.get("elements") or {}), **(panel["style"].get("elements") or {})}
+        data["style"] = st
+    if panel.get("text"):
+        data["text"] = panel["text"]
+    if "label" in panel:
+        data["hook"] = {**(data.get("hook") or {}), "label": panel["label"]}
+    for k in ("zoom", "joins"):
+        if panel.get(k):
+            data[k] = {**(data.get(k) or {}), **panel[k]}
+    data["name"] = name
+    return data
+
+
+def silence_settings(meta: dict[str, Any], preset: dict[str, Any]) -> tuple[bool, float]:
+    sil = meta.get("silences") or preset.get("silences") or {}
+    return bool(sil.get("enabled", True)), max(0.15, float(sil.get("min_pause_ms", 450)) / 1000.0)
+
+
+def min_keep_setting(meta: dict[str, Any], preset: dict[str, Any]) -> float:
+    """Trecho mínimo entre cortes (s). Cortes sem o valor salvo continuam sem filtro (0) até alguém mexer."""
+    sil = meta.get("silences") or {}
+    if "min_keep_ms" in sil:
+        return max(0.0, float(sil["min_keep_ms"]) / 1000.0)
+    if meta.get("silences"):
+        return 0.0
+    return max(0.0, float((preset.get("silences") or {}).get("min_keep_ms", 0)) / 1000.0)
+
+
+# --------------------------------------------------------------------------- paths/state
+
+def _plan_path(job: Path) -> Path:
+    return job / "edit-plan.json"
+
+
+def _clip(plan: dict[str, Any], cid: str) -> dict[str, Any]:
+    clip = next((c for c in plan.get("clips", []) if c["id"] == cid), None)
+    if clip is None:
+        raise ValueError(f"Corte '{cid}' ausente.")
+    return clip
+
+
+def source_path(job: Path, plan: dict[str, Any]) -> Path:
+    raw = Path((plan.get("source") or {}).get("path", ""))
+    return raw if raw.is_absolute() else (job / raw).resolve()
+
+
+def preview_dir(job: Path, cid: str) -> Path:
+    return work(job, "preview") / cid
+
+
+def load_meta(job: Path, cid: str) -> dict[str, Any]:
+    f = preview_dir(job, cid) / META_FILE
+    return read_json(f) if f.is_file() else {}
+
+
+def save_meta(job: Path, cid: str, meta: dict[str, Any]) -> None:
+    write_json(preview_dir(job, cid) / META_FILE, meta)
+
+
+def load_edl(job: Path, clip: dict[str, Any]) -> dict[str, Any]:
+    f = preview_dir(job, clip["id"]) / "edl.json"
+    if f.is_file():
+        return read_json(f)
+    return {"fps": FPS, "ranges": _resolve_clip_ranges(clip)}
+
+
+def _transcript(job: Path) -> dict[str, Any]:
+    f = job / "transcript.json"
+    return read_json(f) if f.is_file() else {"segments": []}
+
+
+# --------------------------------------------------------------------------- ranges
+
+def compute_ranges(
+    src: Path,
+    start: float,
+    end: float,
+    *,
+    silences: bool,
+    min_pause: float,
+    beat: str,
+    words: list[tuple[float, float]] | None = None,
+    params: dict[str, float] | None = None,
+    min_keep: float = 0.0,
+    stats: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    """Intervalos do corte. Com silêncios ligados, a energia do áudio decide onde há pausa (limiar
+    adaptativo ao corte) e remove quase toda a pausa, deixando só uma folga curta; as palavras
+    protegem o miolo. Desligado, só faz snap acústico nas bordas externas."""
+    base = [{"source": "main", "start": float(start), "end": float(end), "beat": beat}]
+    if not (src.is_file() and src.stat().st_size > 1024):
+        return base
+    if silences:
+        try:
+            db = pauses.envelope_db(src, float(start), float(end))
+        except Exception:
+            db = None
+        if db is not None and db.size:
+            prm = params or {}
+            cuts = pauses.plan_cuts(db, float(start), float(end), min_pause=min_pause, words=words or [],
+                                    pad_before=prm.get("pad_before", pauses.PAD_BEFORE),
+                                    pad_after=prm.get("pad_after", pauses.PAD_AFTER),
+                                    frac=prm.get("frac", pauses.THRESHOLD_FRAC))
+            out = [dict(r) for r in base]
+            for a, b in cuts:
+                out = subtract_span(out, a, b)
+            out = [{"source": "main", "start": round(float(r["start"]), 3), "end": round(float(r["end"]), 3), "beat": beat}
+                   for r in out]
+            out = protect_words(out or base, words or [], float(start), float(end), beat)
+            # Emenda que tiraria menos que MIN_JOIN não vale o pulo na imagem: junta os vizinhos.
+            merged: list[dict[str, Any]] = []
+            for r in out:
+                if merged and float(r["start"]) - float(merged[-1]["end"]) < pauses.MIN_JOIN:
+                    merged[-1] = {**merged[-1], "end": r["end"]}
+                else:
+                    merged.append(dict(r))
+            prm = params or {}
+            min_removal = max(pauses.MIN_JOIN, min_pause - prm.get("pad_before", pauses.PAD_BEFORE)
+                              - prm.get("pad_after", pauses.PAD_AFTER))
+            kept, ignored = pauses.filter_tiny([(float(r["start"]), float(r["end"])) for r in merged], words,
+                                               min_removal=min_removal, min_keep=min_keep)
+            if stats is not None:
+                stats.update(ignored=ignored, removed=max(0, len(kept) - 1))
+            return [{"source": "main", "start": a, "end": b, "beat": beat} for a, b in kept]
+    out = []
+    try:
+        sp = snap_range_to_speech(src, float(start), float(end))
+        s0, s1 = (sp["start"], sp["end"]) if sp["end"] - sp["start"] >= 0.4 else (float(start), float(end))
+    except Exception:
+        s0, s1 = float(start), float(end)
+    out.append({"source": "main", "start": round(s0, 3), "end": round(max(s0 + 0.25, s1), 3), "beat": beat})
+    return protect_words(out, words or [], float(start), float(end), beat)
+
+
+WORD_PRE = pauses.PAD_BEFORE   # folga antes do miolo da palavra quando ela precisa ser devolvida
+WORD_POST = pauses.PAD_AFTER   # folga depois do miolo
+
+
+def word_spans(job: Path, start: float, end: float) -> list[tuple[float, float]]:
+    """Palavras da transcrição (tempo de fonte) dentro de [start, end]."""
+    out = []
+    for seg in _transcript(job).get("segments", []):
+        for w in seg.get("words") or []:
+            ws = float(w.get("source_start", w["start"]))
+            we = float(w.get("source_end", w["end"]))
+            if we > start and ws < end:
+                out.append((ws, we))
+    return out
+
+
+def eaten_words(ranges: list[dict[str, Any]], words: list[tuple[float, float]], start: float, end: float,
+                skip: list[list[float]] | None = None) -> list[tuple[float, float]]:
+    """Palavras cujo núcleo não está inteiro dentro dos trechos mantidos (fora de cortes à mão)."""
+    bad = []
+    for ws, we in words:
+        a, b = pauses.word_core(ws, we)
+        a, b = max(start, a), min(end, b)
+        if b - a <= 0.005:
+            continue
+        if any(x <= (a + b) / 2 <= y for x, y in (skip or [])):
+            continue
+        if not any(float(r["start"]) <= a + 0.01 and b - 0.01 <= float(r["end"]) for r in ranges):
+            bad.append((ws, we))
+    return bad
+
+
+def protect_words(ranges: list[dict[str, Any]], words: list[tuple[float, float]], start: float, end: float,
+                  beat: str, skip: list[list[float]] | None = None) -> list[dict[str, Any]]:
+    """A remoção de silêncio nunca come o miolo de uma palavra (as bordas vêm da energia, não do ASR)."""
+    for ws, we in eaten_words(ranges, words, start, end, skip):
+        ca, cb = pauses.word_core(ws, we)
+        ranges = add_span(ranges, max(start, ca - WORD_PRE), min(end, cb + WORD_POST), beat)
+    return ranges
+
+
+def subtract_span(ranges: list[dict[str, Any]], a: float, b: float) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for r in ranges:
+        s, e = float(r["start"]), float(r["end"])
+        if b <= s or a >= e:
+            out.append(r)
+            continue
+        if a - s >= 0.12:
+            out.append({**r, "start": s, "end": round(a, 3)})
+        if e - b >= 0.12:
+            out.append({**r, "start": round(b, 3), "end": e})
+    return out
+
+
+def add_span(ranges: list[dict[str, Any]], a: float, b: float, beat: str) -> list[dict[str, Any]]:
+    items = sorted([(float(r["start"]), float(r["end"])) for r in ranges] + [(a, b)])
+    merged: list[list[float]] = []
+    for s, e in items:
+        if merged and s <= merged[-1][1] + 0.02:
+            merged[-1][1] = max(merged[-1][1], e)
+        else:
+            merged.append([s, e])
+    return [{"source": "main", "start": round(s, 3), "end": round(e, 3), "beat": beat} for s, e in merged]
+
+
+def timeline(ranges: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """jcut_timeline sem J-cut (vídeo e áudio juntos), usado na prévia e nos zoomCuts."""
+    out, cursor = [], 0.0
+    for r in ranges:
+        dur = float(r["end"]) - float(r["start"])
+        out.append({"beat": r.get("beat"), "source": r.get("source", "main"),
+                    "video_start_in_output": round(cursor, 6), "video_duration": round(dur, 6),
+                    "audio_start_in_output": round(cursor, 6), "audio_duration": round(dur, 6)})
+        cursor += dur
+    return out
+
+
+# --------------------------------------------------------------------------- write
+
+@contextmanager
+def _wait_lock(path: Path, timeout: float = 30.0):
+    """operation_lock falha na hora se ocupado; aqui esperamos a vez (dress em paralelo, cliques do painel)."""
+    deadline = time.time() + timeout
+    while True:
+        cm = operation_lock(path)
+        try:
+            cm.__enter__()
+            break
+        except ValueError:
+            if time.time() > deadline:
+                raise
+            time.sleep(0.1)
+    try:
+        yield
+    finally:
+        cm.__exit__(None, None, None)
+
+def _frame(t: float) -> float:
+    return round(round(float(t) * FPS) / FPS, 6)
+
+
+def _invalidate_approval(clip: dict[str, Any]) -> bool:
+    was = clip.get("human_decision") == "approved"
+    clip["human_decision"] = "pending"
+    clip["render_status"] = "not_started"
+    for k in ("render_path", "preview_path", "human_approval_version", "approval_snapshot_sha256"):
+        clip.pop(k, None)
+    return was
+
+
+def rebuild_derived(job: Path, plan: dict[str, Any], clip: dict[str, Any], edl: dict[str, Any]) -> dict[str, Any]:
+    """Regrava legendas, cues e edit-data do corte a partir do plano e do edl (sem tocar em vídeo)."""
+    pdir = preview_dir(job, clip["id"])
+    pdir.mkdir(parents=True, exist_ok=True)
+    pres = clip.get("presentation") or {}
+    emphasis = pres.get("emphasisWords") or []
+    transcript = _transcript(job)
+    export_shortform_caption_data(transcript, edl, pdir, emphasis_words=emphasis)
+    words = extract_output_words_from_clip(transcript, edl, emphasis_words=emphasis)
+    style = style_from_presentation(clip)
+    edl_tl = {**edl, "jcut_timeline": edl.get("jcut_timeline") or timeline(edl["ranges"])}
+    prev_file = pdir / "edit-data.json"
+    prev = read_json(prev_file) if prev_file.is_file() else {}
+    edit = _merge_manual_visuals(build_shortform_edit_data(clip, edl_tl, words, style, fps=int(edl.get("fps") or FPS)), prev)
+    write_json(prev_file, edit)
+    return edit
+
+
+def save_clip(
+    job: Path,
+    cid: str,
+    *,
+    ranges: list[dict[str, Any]] | None = None,
+    presentation: dict[str, Any] | None = None,
+    meta_update: dict[str, Any] | None = None,
+    user_edit: bool = True,
+    fields: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Grava um ajuste: plano + edl + derivados. Um ajuste do usuário invalida a aprovação, como no Studio."""
+    plan_path = _plan_path(job)
+    with _wait_lock(plan_path.with_suffix(".lock")):
+        plan = read_json(plan_path)
+        clip = _clip(plan, cid)
+        pres = dict(clip.get("presentation") or {})
+        if presentation:
+            pres.update(presentation)
+        edl = load_edl(job, clip)
+        if ranges is not None:
+            if not ranges:
+                raise ValueError("O corte precisa manter ao menos um trecho.")
+            # Alinha ao frame de 30 fps: a produção monta o master por fatias e exige 30/1 exato.
+            ranges = sorted(
+                ({**r, "start": _frame(r["start"]), "end": _frame(r["end"])} for r in ranges),
+                key=lambda r: r["start"],
+            )
+            ranges = [r for r in ranges if r["end"] - r["start"] >= 2 / FPS]
+            edl = {
+                "fps": int(edl.get("fps") or FPS),
+                "sources": {"main": str(source_path(job, plan))},
+                "grade": edl.get("grade", "auto"),
+                # Sem J-cut no cut.mp4: a duração fica igual à soma dos sourceIntervals, que é o que a
+                # produção valida (finishing.build_timeline_map), e igual à prévia ao vivo do painel.
+                "jcut": False,
+                "ranges": ranges,
+                "total_duration_s": round(sum(float(r["end"]) - float(r["start"]) for r in ranges), 3),
+            }
+            pres["sourceIntervals"] = [
+                {"sourceStart": r["start"], "sourceEnd": r["end"], "jCutFrames": 0}
+                for r in ranges
+            ]
+            if pres.get("emphasisWords"):
+                pres["emphasisWords"] = [
+                    e for e in pres["emphasisWords"]
+                    if any(float(r["start"]) - 0.15 <= float(e.get("sourceStart", -1)) <= float(r["end"]) + 0.15 for r in ranges)
+                ]
+            clip["source_start_seconds"] = ranges[0]["start"]
+            clip["source_end_seconds"] = ranges[-1]["end"]
+            clip["duration_seconds"] = edl["total_duration_s"]
+        clip["presentation"] = pres
+        if fields:
+            clip.update(fields)
+        was_approved = _invalidate_approval(clip) if user_edit else False
+        if ranges is not None and clip.get("human_editorial_approval") and                 clip["human_editorial_approval"].get("editorial_sha256") != editorial_digest(plan, clip):
+            # Borda nova = conteúdo editorial novo: a decisão humana anterior deixa de valer.
+            # Aprovar de novo no painel (approve_clip_in_plan) registra a decisão sobre o conteúdo atual.
+            clip.pop("human_editorial_approval", None)
+            clip.pop("editorial_sha256", None)
+            clip.pop("editorial_version", None)
+        Gatekeeper().validator.validate(plan)
+        write_json(plan_path, plan)
+        pdir = preview_dir(job, cid)
+        pdir.mkdir(parents=True, exist_ok=True)
+        if ranges is not None:
+            write_json(pdir / "edl.json", edl)
+        rebuild_derived(job, plan, clip, edl)
+        meta = load_meta(job, cid)
+        meta.update(meta_update or {})
+        if user_edit:
+            meta["edited_at"] = _now()
+            meta["edited_after_approval"] = was_approved or bool(meta.get("edited_after_approval"))
+        save_meta(job, cid, meta)
+    return {"ok": True, "clip_id": cid, "was_approved": was_approved}
+
+
+# --------------------------------------------------------------------------- histórico (desfazer/refazer)
+
+HISTORY_CAP = 50
+_APPROVAL_KEYS = ("human_decision", "render_status", "render_path", "preview_path", "human_approval_version",
+                  "approval_snapshot_sha256", "human_editorial_approval", "editorial_sha256", "editorial_version")
+_META_VOLATILE = ("edited_at", "edited_after_approval")
+
+
+def _hist_file(job: Path, cid: str, kind: str) -> Path:
+    return work(job, "historico") / cid / f"{kind}.json"
+
+
+def _hist_load(job: Path, cid: str, kind: str) -> list[dict[str, Any]]:
+    f = _hist_file(job, cid, kind)
+    try:
+        return read_json(f) if f.is_file() else []
+    except Exception:
+        return []
+
+
+def _hist_save(job: Path, cid: str, kind: str, items: list[dict[str, Any]]) -> None:
+    f = _hist_file(job, cid, kind)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    write_json(f, items[-HISTORY_CAP:])
+
+
+def snapshot(job: Path, cid: str) -> dict[str, Any]:
+    """Estado editável de um corte: entrada do plano, edl e meta."""
+    plan = read_json(_plan_path(job))
+    clip = _clip(plan, cid)
+    edl_f = preview_dir(job, cid) / "edl.json"
+    return {"clip": json.loads(json.dumps(clip)), "edl": read_json(edl_f) if edl_f.is_file() else None,
+            "meta": load_meta(job, cid)}
+
+
+def _same_state(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    def norm(x: dict[str, Any]) -> Any:
+        clip = {k: v for k, v in x["clip"].items() if k not in _APPROVAL_KEYS}
+        meta = {k: v for k, v in (x.get("meta") or {}).items() if k not in _META_VOLATILE}
+        return json.dumps([clip, x.get("edl"), meta], sort_keys=True)
+    return norm(a) == norm(b)
+
+
+def history_record(job: Path, cids: list[str], label: str) -> dict[str, dict[str, Any]]:
+    """Antes de um ajuste: empilha o estado atual de cada corte afetado (um lote = um passo de desfazer)."""
+    batch = f"{time.time():.6f}" if len(cids) > 1 else None
+    snaps = {}
+    for cid in cids:
+        snap = {**snapshot(job, cid), "label": label, "batch": batch, "t": _now()}
+        snaps[cid] = snap
+    return snaps
+
+
+def history_commit(job: Path, snaps: dict[str, dict[str, Any]]) -> None:
+    """Depois do ajuste: grava só os passos que mudaram algo e limpa o refazer."""
+    for cid, snap in snaps.items():
+        try:
+            now = snapshot(job, cid)
+        except ValueError:
+            continue
+        if _same_state(snap, now):
+            continue
+        _hist_save(job, cid, "undo", _hist_load(job, cid, "undo") + [snap])
+        _hist_save(job, cid, "redo", [])
+
+
+def history_counts(job: Path, cid: str) -> dict[str, Any]:
+    undo, redo = _hist_load(job, cid, "undo"), _hist_load(job, cid, "redo")
+    return {"undo": len(undo), "redo": len(redo),
+            "undoLabel": undo[-1].get("label") if undo else None, "redoLabel": redo[-1].get("label") if redo else None}
+
+
+def _restore(job: Path, cid: str, snap: dict[str, Any]) -> None:
+    plan_path = _plan_path(job)
+    with _wait_lock(plan_path.with_suffix(".lock")):
+        plan = read_json(plan_path)
+        idx = next(i for i, c in enumerate(plan["clips"]) if c["id"] == cid)
+        cur = plan["clips"][idx]
+        new = json.loads(json.dumps(snap["clip"]))
+        # Desfazer nunca devolve uma aprovação: decisão e render ficam como estão agora.
+        for k in _APPROVAL_KEYS:
+            new.pop(k, None)
+            if k in cur:
+                new[k] = cur[k]
+        if new.get("human_decision") == "approved":
+            _invalidate_approval(new)
+        if new.get("human_editorial_approval") and                 new["human_editorial_approval"].get("editorial_sha256") != editorial_digest(plan, new):
+            for k in ("human_editorial_approval", "editorial_sha256", "editorial_version"):
+                new.pop(k, None)
+        plan["clips"][idx] = new
+        Gatekeeper().validator.validate(plan)
+        write_json(plan_path, plan)
+        pdir = preview_dir(job, cid)
+        pdir.mkdir(parents=True, exist_ok=True)
+        if snap.get("edl") is not None:
+            write_json(pdir / "edl.json", snap["edl"])
+        edl = load_edl(job, new)
+        meta = dict(snap.get("meta") or {})
+        meta["edited_at"] = _now()
+        save_meta(job, cid, meta)
+        rebuild_derived(job, plan, new, edl)
+
+
+def history_step(job: Path, cid: str, redo: bool = False) -> dict[str, Any]:
+    """Desfaz (ou refaz) o último ajuste do corte; um "aplicar a todos" volta inteiro, em todos os cortes."""
+    src, dst = ("redo", "undo") if redo else ("undo", "redo")
+    stack = _hist_load(job, cid, src)
+    if not stack:
+        raise ValueError("Nada para refazer." if redo else "Nada para desfazer.")
+    top = stack[-1]
+    targets = [cid]
+    if top.get("batch"):
+        plan = read_json(_plan_path(job))
+        targets = [c["id"] for c in plan.get("clips", [])
+                   if (_hist_load(job, c["id"], src) or [{}])[-1].get("batch") == top["batch"]]
+    for t in targets:
+        items = _hist_load(job, t, src)
+        snap = items.pop()
+        cur = {**snapshot(job, t), "label": snap.get("label"), "batch": snap.get("batch"), "t": _now()}
+        _restore(job, t, snap)
+        _hist_save(job, t, src, items)
+        _hist_save(job, t, dst, _hist_load(job, t, dst) + [cur])
+    return {"ok": True, "clip_id": cid, "clips": targets, "label": top.get("label")}
+
+
+# --------------------------------------------------------------------------- dress
+
+def _preset_style(preset: dict[str, Any]) -> dict[str, Any]:
+    st = preset.get("style") or {}
+    return {
+        "edit": st.get("edit", "limpa"),
+        "headline": st.get("headline", "realce"),
+        "captions": st.get("captions", "karaoke"),
+        "accent": st.get("accent", "#ff7713"),
+        "elements": {k: bool(v) for k, v in (st.get("elements") or {}).items()},
+        "note": "",
+    }
+
+
+_MANIFEST_LOCK = threading.Lock()
+
+
+def ensure_proxy(
+    job: Path, plan: dict[str, Any], clip: dict[str, Any], workspace: Path = REPO,
+    start: float | None = None, end: float | None = None,
+) -> dict[str, Any]:
+    """Proxy leve (960x540, com folga) do trecho, no formato do proxies_manifest; expande quando a borda sai da folga."""
+    cid = clip["id"]
+    s = float(clip["source_start_seconds"] if start is None else start)
+    e = float(clip["source_end_seconds"] if end is None else end)
+    entry = {m["clip_id"]: m for m in load_proxy_manifest(job)}.get(cid)
+    if entry and (work(job, "proxies") / entry["proxy_filename"]).is_file()             and float(entry["headroom_start"]) <= s and float(entry["headroom_end"]) >= e:
+        return entry
+    h0 = max(0.0, s - PROXY_HEADROOM)
+    h1 = min(float((plan.get("source") or {}).get("duration_seconds") or e + PROXY_HEADROOM), e + PROXY_HEADROOM)
+    name = f"{cid}-proxy.mp4"
+    out = work(job, "proxies") / name
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_suffix(".tmp.mp4")
+    elapsed = generate_single_proxy(source_path(job, plan), tmp, h0, h1 - h0)
+    tmp.replace(out)
+    entry = {
+        "clip_id": cid, "title": clip.get("title", cid),
+        "nominal_start": s, "nominal_end": e, "nominal_duration": round(e - s, 2),
+        "headroom_start": round(h0, 3), "headroom_end": round(h1, 3), "headroom_duration": round(h1 - h0, 2),
+        "proxy_filename": name, "relative_url": f"proxies/{name}",
+        "file_size_bytes": out.stat().st_size, "generation_seconds": round(elapsed, 2),
+    }
+    with _MANIFEST_LOCK:
+        manifest = [m for m in load_proxy_manifest(job) if m["clip_id"] != cid] + [entry]
+        save_proxy_manifest(job, manifest)
+    return entry
+
+
+def ensure_source_track(job: Path, cid: str, entry: dict[str, Any], start: float, end: float) -> None:
+    """Tracking do enquadramento no proxy, em tempo de fonte (remapeado para a saída nas props)."""
+    out = preview_dir(job, cid) / "track-source.json"
+    if out.is_file():
+        data = read_json(out)
+        if data.get("start", 1e9) <= start and data.get("end", -1) >= end:
+            return
+    from .track_points import generate_track_json
+
+    proxy = work(job, "proxies") / entry["proxy_filename"]
+    h0 = float(entry["headroom_start"])
+    tmp = preview_dir(job, cid) / "_track-proxy.json"
+    pts = generate_track_json(proxy, tmp, start_sec=max(0.0, start - h0 - 1), end_sec=end - h0 + 1, width=960, height=540)
+    tmp.unlink(missing_ok=True)
+    write_json(out, {"start": start - 1, "end": end + 1,
+                     "points": [{"ts": round(h0 + float(p["t"]), 3), "cx": p["cx"], "cy": p.get("cy", 0.5)} for p in pts]})
+
+
+def dress_clip(job: Path, cid: str, preset: dict[str, Any], *, workspace: Path) -> dict[str, Any]:
+    """Veste o corte com o padrão do canal: estilo, hook, silêncios removidos, legendas, proxy e tracking."""
+    t0 = time.time()
+    plan = read_json(_plan_path(job))
+    clip = _clip(plan, cid)
+    pres = dict(clip.get("presentation") or {})
+    meta = load_meta(job, cid)
+
+    if not pres.get("shortformStyle"):
+        style = _preset_style(preset)
+        cap_map = {v: k for k, v in SHORTFORM_TO_CLIPFORGE_CAP.items()}
+        if pres.get("captionPreset") in cap_map and pres.get("captionPreset") != "widescreen-clean":
+            style["captions"] = cap_map[pres["captionPreset"]]
+        pres["shortformStyle"] = style
+    sf = pres["shortformStyle"]
+    pres["captionPreset"] = SHORTFORM_TO_CLIPFORGE_CAP.get(sf["captions"], pres.get("captionPreset", "widescreen-clean"))
+    hook = dict(pres.get("openingHook") or {})
+    if hook.get("lines"):
+        if (preset.get("hook") or {}).get("label"):
+            hook.setdefault("label", preset["hook"]["label"])
+        if sf.get("headline") != "none":
+            hook["model"] = SHORTFORM_TO_HOOK_MODEL.get(sf["headline"], hook.get("model", "editorial"))
+        pres["openingHook"] = hook
+
+    for k in ("zoom", "joins"):
+        if not pres.get(k) and isinstance(preset.get(k), dict):
+            pres[k] = dict(preset[k])
+    if not pres.get("textStyle") and isinstance(preset.get("text"), dict):
+        pres["textStyle"] = _merge_text_style({}, preset["text"])
+    entry = ensure_proxy(job, plan, clip, workspace)
+    silences, min_pause = silence_settings(meta, preset)
+    min_keep = min_keep_setting(meta, preset)
+    stats: dict[str, Any] = {}
+    ranges = compute_ranges(
+        source_path(job, plan),
+        float(clip["source_start_seconds"]),
+        float(clip["source_end_seconds"]),
+        silences=silences,
+        min_pause=min_pause,
+        beat=clip.get("title", cid),
+        words=word_spans(job, float(clip["source_start_seconds"]), float(clip["source_end_seconds"])),
+        params=pauses.pause_params(preset),
+        min_keep=min_keep,
+        stats=stats,
+    )
+    if (sf.get("elements") or {}).get("tracking"):
+        try:
+            ensure_source_track(job, cid, entry, ranges[0]["start"], ranges[-1]["end"])
+        except Exception as err:  # tracking é opcional: sem ele a câmera fica no centro
+            print(f"[{cid}] tracking indisponível: {err}", file=sys.stderr)
+    save_clip(
+        job,
+        cid,
+        ranges=ranges,
+        presentation=pres,
+        user_edit=False,
+        meta_update={
+            "preset": preset["name"],
+            "dressed_at": _now(),
+            "dressed_version": int(clip["version"]),
+            "silences": {"enabled": silences, "min_pause_ms": round(min_pause * 1000),
+                         "min_keep_ms": round(min_keep * 1000)},
+            "silence_stats": stats,
+            "outer": [float(clip["source_start_seconds"]), float(clip["source_end_seconds"])],
+        },
+    )
+    return {"clip_id": cid, "takes": len(ranges), "seconds": round(time.time() - t0, 1),
+            "duration": round(sum(r["end"] - r["start"] for r in ranges), 2)}
+
+
+def bind_source_hash(job: Path) -> None:
+    """Grava o hash da fonte antes de qualquer aprovação no painel.
+
+    O primeiro render grava plan.source.sha256, e a fonte entra no editorial_digest: uma aprovação
+    feita antes disso deixaria de valer no render. Fazendo aqui, a aprovação já nasce sobre a fonte com hash."""
+    from .runtime import file_sha256
+
+    plan_path = _plan_path(job)
+    plan = read_json(plan_path)
+    if (plan.get("source") or {}).get("sha256"):
+        return
+    digest_value = file_sha256(source_path(job, plan))
+    with _wait_lock(plan_path.with_suffix(".lock")):
+        plan = read_json(plan_path)
+        plan["source"]["sha256"] = digest_value
+        Gatekeeper().validator.validate(plan)
+        write_json(plan_path, plan)
+
+
+def is_dressed(job: Path, clip: dict[str, Any]) -> bool:
+    meta = load_meta(job, clip["id"])
+    return meta.get("dressed_version") == int(clip.get("version", 1)) and (preview_dir(job, clip["id"]) / "edl.json").is_file()
+
+
+def dress_job(job: Path, *, preset_name: str | None = None, workspace: Path = REPO, force: bool = False) -> dict[str, Any]:
+    job = Path(job).resolve()
+    preset = load_preset(job, preset_name)
+    plan = read_json(_plan_path(job))
+    t0 = time.time()
+    todo = [
+        c["id"] for c in plan.get("clips", [])
+        if c.get("status") != "withdrawn" and c.get("curation_status") == "passed"
+        and c.get("human_decision") != "approved"  # nunca mexe num corte já aprovado
+        and (force or not is_dressed(job, c))
+    ]
+    done: list[dict[str, Any]] = []
+    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+        for res in pool.map(lambda cid: dress_clip(job, cid, preset, workspace=workspace), todo):
+            done.append(res)
+            print(json.dumps(res, ensure_ascii=False), flush=True)
+    if todo:
+        bind_source_hash(job)
+    summary = {"preset": preset["name"], "at": _now(), "seconds": round(time.time() - t0, 1), "clips": done}
+    write_json(job / "dress.json", summary)
+    return summary
+
+
+# --------------------------------------------------------------------------- panel edits
+
+def set_edges(job: Path, cid: str, start: float | None, end: float | None) -> dict[str, Any]:
+    plan = read_json(_plan_path(job))
+    clip = _clip(plan, cid)
+    meta = load_meta(job, cid)
+    silences, min_pause = silence_settings(meta, load_preset(job))
+    edl = load_edl(job, clip)
+    s = float(start) if start is not None else float(edl["ranges"][0]["start"])
+    e = float(end) if end is not None else float(edl["ranges"][-1]["end"])
+    if e - s < 1.0:
+        raise ValueError("O fim precisa vir depois do início.")
+    ensure_proxy(job, plan, clip, start=s, end=e)
+    stats: dict[str, Any] = {}
+    ranges = compute_ranges(source_path(job, plan), s, e, silences=silences, min_pause=min_pause, beat=clip.get("title", cid),
+                            words=word_spans(job, s, e), params=pauses.pause_params(load_preset(job)),
+                            min_keep=min_keep_setting(meta, load_preset(job)), stats=stats)
+    ranges = [r for r in apply_manual(ranges, meta, clip.get("title", cid)) if r["end"] > s and r["start"] < e]
+    return save_clip(job, cid, ranges=ranges, meta_update={"outer": [s, e], "silence_stats": stats})
+
+
+def set_silences(job: Path, cid: str, enabled: bool, min_pause_ms: float, min_keep_ms: float | None = None) -> dict[str, Any]:
+    plan = read_json(_plan_path(job))
+    clip = _clip(plan, cid)
+    edl = load_edl(job, clip)
+    min_pause = max(0.15, float(min_pause_ms) / 1000.0)
+    meta0 = load_meta(job, cid)
+    min_keep = max(0.0, float(min_keep_ms) / 1000.0) if min_keep_ms is not None else min_keep_setting(meta0, load_preset(job))
+    outer = meta0.get("outer")
+    s, e = (float(outer[0]), float(outer[1])) if outer else (float(edl["ranges"][0]["start"]), float(edl["ranges"][-1]["end"]))
+    stats: dict[str, Any] = {}
+    ranges = compute_ranges(source_path(job, plan), s, e, silences=enabled, min_pause=min_pause, beat=clip.get("title", cid),
+                            words=word_spans(job, s, e), params=pauses.pause_params(load_preset(job)),
+                            min_keep=min_keep, stats=stats)
+    ranges = apply_manual(ranges, load_meta(job, cid), clip.get("title", cid))
+    return save_clip(job, cid, ranges=ranges,
+                     meta_update={"silences": {"enabled": bool(enabled), "min_pause_ms": round(min_pause * 1000),
+                                               "min_keep_ms": round(min_keep * 1000)},
+                                  "silence_stats": stats})
+
+
+def _spans_add(spans: list[list[float]], a: float, b: float) -> list[list[float]]:
+    items = sorted([list(x) for x in spans] + [[a, b]])
+    out: list[list[float]] = []
+    for s0, e0 in items:
+        if out and s0 <= out[-1][1] + 0.01:
+            out[-1][1] = max(out[-1][1], e0)
+        else:
+            out.append([s0, e0])
+    return [[round(x, 3), round(y, 3)] for x, y in out]
+
+
+def _spans_sub(spans: list[list[float]], a: float, b: float) -> list[list[float]]:
+    out = []
+    for s0, e0 in spans:
+        if e0 <= a or s0 >= b:
+            out.append([s0, e0])
+            continue
+        if s0 < a:
+            out.append([s0, a])
+        if e0 > b:
+            out.append([b, e0])
+    return [[round(x, 3), round(y, 3)] for x, y in out if y - x > 0.02]
+
+
+def apply_manual(ranges: list[dict[str, Any]], meta: dict[str, Any], beat: str) -> list[dict[str, Any]]:
+    """Reaplica as decisões à mão (trechos restaurados e removidos) sobre intervalos recalculados."""
+    for a, b in meta.get("restored") or []:
+        ranges = add_span(ranges, a, b, beat)
+    for a, b in meta.get("manual_cuts") or []:
+        ranges = subtract_span(ranges, a, b)
+    return ranges
+
+
+def toggle_span(job: Path, cid: str, start: float, end: float, remove: bool) -> dict[str, Any]:
+    plan = read_json(_plan_path(job))
+    clip = _clip(plan, cid)
+    ranges = load_edl(job, clip)["ranges"]
+    meta = load_meta(job, cid)
+    a, b = sorted((float(start), float(end)))
+    cuts, restored = meta.get("manual_cuts") or [], meta.get("restored") or []
+    if remove:
+        ranges = subtract_span(ranges, a, b)
+        cuts, restored = _spans_add(cuts, a, b), _spans_sub(restored, a, b)
+    else:
+        ranges = add_span(ranges, a, b, clip.get("title", cid))
+        cuts, restored = _spans_sub(cuts, a, b), _spans_add(restored, a, b)
+    return save_clip(job, cid, ranges=ranges, meta_update={"manual_cuts": cuts, "restored": restored})
+
+
+def toggle_emphasis(job: Path, cid: str, segment_id: int, word_index: int) -> dict[str, Any]:
+    plan = read_json(_plan_path(job))
+    clip = _clip(plan, cid)
+    pres = clip.get("presentation") or {}
+    current = list(pres.get("emphasisWords") or [])
+    hit = [e for e in current if int(e.get("segmentId", -1)) == segment_id and int(e.get("wordIndex", -1)) == word_index]
+    if hit:
+        current = [e for e in current if e not in hit]
+    else:
+        seg = next((s for s in _transcript(job).get("segments", []) if int(s.get("id", -1)) == segment_id), None)
+        if seg is None or word_index >= len(seg.get("words") or []):
+            raise ValueError("Palavra fora da transcrição.")
+        w = seg["words"][word_index]
+        current.append({"segmentId": segment_id, "wordIndex": word_index, "word": w["word"].strip(),
+                        "sourceStart": float(w.get("source_start", w["start"])), "role": "core"})
+    return save_clip(job, cid, presentation={"emphasisWords": current})
+
+
+def set_hook(job: Path, cid: str, lines: list[str], accent_line: int | None, label: str | None = None) -> dict[str, Any]:
+    plan = read_json(_plan_path(job))
+    clip = _clip(plan, cid)
+    hook = dict((clip.get("presentation") or {}).get("openingHook") or {"model": "editorial"})
+    if label is not None:
+        if label.strip():
+            hook["label"] = label.strip()[:48]
+        else:
+            hook.pop("label", None)
+    if lines is None:
+        lines = hook.get("lines") or []
+    hook["lines"] = [str(x).strip() for x in lines if str(x).strip()][:3]
+    if not hook["lines"]:
+        raise ValueError("O hook precisa de ao menos uma linha.")
+    if accent_line is not None:
+        hook["accentLine"] = max(0, min(int(accent_line), len(hook["lines"]) - 1))
+    # Hook editado no painel: as linhas e a linha de destaque passam a valer como escritas
+    # (textStyle.hook presente; sem ele a composição mantém o balanceamento antigo).
+    ts = dict((clip.get("presentation") or {}).get("textStyle") or {})
+    ts.setdefault("hook", {})
+    return save_clip(job, cid, presentation={"openingHook": hook, "textStyle": ts})
+
+
+TEXT_KEYS = {"font", "emphFont", "uppercase", "shadow", "stroke", "glow", "box", "boxOpacity", "emphColor"}
+POS_KEYS = {"align", "y", "maxWidth", "scale"}
+LABEL_KEYS = {"labelShow", "labelPos", "labelBg", "labelColor", "labelFont", "labelUppercase"}
+HOOK_KEYS = TEXT_KEYS | POS_KEYS | LABEL_KEYS | {"startSec", "endSec", "anim"}
+CAPTION_KEYS = TEXT_KEYS | POS_KEYS | {"wordsPerLine"}
+FONT_EXTS = {".ttf", ".otf", ".woff", ".woff2"}
+TEXT_MARKER = "# Visual salvo pelo painel (\"Salvar como padrão do projeto\"); o painel reescreve daqui para baixo."
+
+
+def list_fonts() -> list[dict[str, str]]:
+    """Fontes de public/fonts (soltar um .ttf lá basta para aparecer no painel e no render)."""
+    root = REPO / "public" / "fonts"
+    out = []
+    for f in sorted(root.rglob("*")):
+        if f.suffix.lower() in FONT_EXTS and f.is_file():
+            rel = f.relative_to(root).as_posix()
+            label = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", f.stem).replace("-", " ").replace("_", " ")
+            out.append({"path": rel, "label": re.sub(r"\s+", " ", label).strip()})
+    return out
+
+
+def _clean_look(look: dict[str, Any] | None, keys: set[str]) -> dict[str, Any]:
+    """Só campos conhecidos e definidos; None remove (volta ao padrão do estilo)."""
+    fonts = {f["path"] for f in list_fonts()}
+    out = {}
+    for k, v in (look or {}).items():
+        if k not in keys or v is None or v == "":
+            continue
+        if k in {"font", "emphFont", "labelFont"} and v not in fonts:
+            raise ValueError(f"Fonte ausente em public/fonts: {v}")
+        out[k] = v
+    return out
+
+
+def _merge_text_style(cur: dict[str, Any] | None, patch: dict[str, Any]) -> dict[str, Any]:
+    ts = {k: dict(v) for k, v in (cur or {}).items() if isinstance(v, dict)}
+    for part, keys in (("hook", HOOK_KEYS), ("captions", CAPTION_KEYS)):
+        if part not in patch:
+            continue
+        merged = {**ts.get(part, {}), **(patch[part] or {})}
+        ts[part] = _clean_look(merged, keys)
+    return ts
+
+
+def set_text_style(job: Path, cid: str, patch: dict[str, Any]) -> dict[str, Any]:
+    """Tipografia/posição do hook, do pill e da legenda (presentation.textStyle) de um corte."""
+    plan = read_json(_plan_path(job))
+    clip = _clip(plan, cid)
+    cur_ts = (clip.get("presentation") or {}).get("textStyle") or {}
+    ts = _merge_text_style(cur_ts, patch)
+    # Sem mudança real: não toca no corte nem na aprovação.
+    return save_clip(job, cid, presentation={"textStyle": ts}) if ts != cur_ts else {"ok": True, "clip_id": cid}
+
+
+def _visual_of(clip: dict[str, Any]) -> dict[str, Any]:
+    """Todo o visual de um corte: estilo, tipografia/posições (hook, pill, legenda) e o texto do pill.
+    Não inclui o texto do hook, as ênfases nem as bordas."""
+    pres = clip.get("presentation") or {}
+    return {"style": style_from_presentation(clip), "textStyle": pres.get("textStyle") or {},
+            "label": (pres.get("openingHook") or {}).get("label"),
+            "joins": pres.get("joins") or {}, "zoom": zoom_of(clip)}
+
+
+def visual_scope(job: Path, cid: str) -> dict[str, Any]:
+    """Quais cortes mudariam com "Usar este visual em todos os cortes" e quais estão aprovados."""
+    plan = read_json(_plan_path(job))
+    src = _visual_of(_clip(plan, cid))
+    change, approved = [], []
+    for c in plan.get("clips", []):
+        if c["id"] == cid or c.get("status") == "withdrawn" or c.get("render_status") == "passed":
+            continue
+        if _visual_of(c) != src:
+            change.append({"id": c["id"], "title": c.get("title", c["id"])})
+            if c.get("human_decision") == "approved":
+                approved.append(c["id"])
+    return {"change": change, "approved": approved}
+
+
+def apply_visual_all(job: Path, cid: str) -> dict[str, Any]:
+    plan = read_json(_plan_path(job))
+    src = _visual_of(_clip(plan, cid))
+    sf = src["style"]
+    done = []
+    for item in visual_scope(job, cid)["change"]:
+        c = _clip(read_json(_plan_path(job)), item["id"])
+        pres_c = c.get("presentation") or {}
+        pres: dict[str, Any] = {"shortformStyle": dict(sf),
+                                "captionPreset": SHORTFORM_TO_CLIPFORGE_CAP.get(sf["captions"], "widescreen-clean"),
+                                "textStyle": json.loads(json.dumps(src["textStyle"])),
+                                "zoom": dict(src["zoom"])}
+        if src["joins"]:
+            pres["joins"] = dict(src["joins"])
+        hook = dict(pres_c.get("openingHook") or {})
+        if hook:
+            if src["label"]:
+                hook["label"] = src["label"]
+            else:
+                hook.pop("label", None)
+            if sf.get("headline") != "none":
+                hook["model"] = SHORTFORM_TO_HOOK_MODEL.get(sf["headline"], hook.get("model", "editorial"))
+            pres["openingHook"] = hook
+        save_clip(job, item["id"], presentation=pres)
+        done.append(item["id"])
+    return {"ok": True, "applied": done}
+
+
+def save_project_default(job: Path, cid: str) -> Path:
+    """Grava todo o visual do corte como padrão do preset (bloco panel:), preservando o resto do YAML."""
+    v = _visual_of(_clip(read_json(_plan_path(job)), cid))
+    name = load_preset(job).get("name", DEFAULT_PRESET)
+    path = PRESETS_DIR / f"{name}.yaml"
+    raw = path.read_text(encoding="utf-8").split(TEXT_MARKER)[0].rstrip() + "\n\n"
+    style = {k: v["style"][k] for k in ("edit", "headline", "captions", "accent", "elements") if k in v["style"]}
+    panel = {"style": style, "text": v["textStyle"], "label": v["label"] or "", "zoom": v["zoom"]}
+    if v["joins"]:
+        panel["joins"] = v["joins"]
+    block = yaml.safe_dump({"panel": panel},
+                           allow_unicode=True, sort_keys=False, default_flow_style=False)
+    path.write_text(raw + TEXT_MARKER + "\n" + block, encoding="utf-8")
+    return path
+
+
+def source_to_output(ranges: list[dict[str, Any]], t: float, *, prefer: str = "next") -> float | None:
+    """Segundo da fonte → segundo no corte (timeline sem silêncios). Fora dos trechos: encosta no vizinho."""
+    cursor = 0.0
+    prev_end = None
+    for r in ranges:
+        a, b = float(r["start"]), float(r["end"])
+        if a <= t <= b:
+            return cursor + t - a
+        if t < a:
+            return cursor if prefer == "next" or prev_end is None else prev_end
+        cursor += b - a
+        prev_end = cursor
+    return prev_end
+
+
+def repair_eaten_words(job: Path, *, dry_run: bool = False) -> dict[str, Any]:
+    """Devolve palavras comidas pela remoção de silêncio nos cortes já vestidos, sem mexer em bordas nem em cortes à mão."""
+    plan = read_json(_plan_path(job))
+    report: dict[str, Any] = {}
+    for clip in plan.get("clips", []):
+        cid = clip["id"]
+        if clip.get("status") == "withdrawn" or not is_dressed(job, clip):
+            continue
+        ranges = load_edl(job, clip)["ranges"]
+        s, e = float(ranges[0]["start"]), float(ranges[-1]["end"])
+        meta = load_meta(job, cid)
+        words = word_spans(job, s, e)
+        bad = eaten_words(ranges, words, s, e, meta.get("manual_cuts"))
+        if not bad:
+            continue
+        text = []
+        for seg in _transcript(job).get("segments", []):
+            for w in seg.get("words") or []:
+                ws = float(w.get("source_start", w["start"]))
+                if any(abs(ws - b[0]) < 1e-6 for b in bad):
+                    text.append({"word": w["word"].strip(), "at": round(ws, 2), "t_clip": round(ws - s, 2)})
+        report[cid] = text
+        if not dry_run:
+            fixed = protect_words(ranges, words, s, e, clip.get("title", cid), meta.get("manual_cuts"))
+            save_clip(job, cid, ranges=fixed, user_edit=False, meta_update={"words_protected_at": _now()})
+    return {"clips": report, "words": sum(len(v) for v in report.values()), "dry_run": dry_run}
+
+
+def apply_curation(job: Path, data: dict[str, Any]) -> list[str]:
+    """Grava a curadoria complementar (social_copy, emphasisWords, editStyle com cues em segundos da fonte)."""
+    changed = []
+    for cid, item in (data.get("clips") or {}).items():
+        plan = read_json(_plan_path(job))
+        clip = _clip(plan, cid)
+        pres: dict[str, Any] = {}
+        if item.get("emphasisWords"):
+            pres["emphasisWords"] = item["emphasisWords"]
+        if item.get("openingHook"):
+            pres["openingHook"] = {**((clip.get("presentation") or {}).get("openingHook") or {}), **item["openingHook"]}
+        if item.get("editStyle"):
+            ranges = load_edl(job, clip).get("ranges") or _resolve_clip_ranges(clip)
+            cues = []
+            for cue in item["editStyle"].get("cues", []):
+                s0 = source_to_output(ranges, float(cue["startSec"]), prefer="next")
+                s1 = source_to_output(ranges, float(cue["endSec"]), prefer="prev")
+                if s0 is None or s1 is None:
+                    continue
+                f0, f1 = round(s0 * FPS), round(s1 * FPS)
+                if f1 - f0 < 15:
+                    f1 = f0 + 45
+                cues.append({"startFrame": f0, "endFrame": f1, "text": str(cue["text"])[:40]})
+            if cues:
+                pres["editStyle"] = {"style": item["editStyle"]["style"], "cues": cues[:12]}
+        fields = {"social_copy": item["social_copy"]} if item.get("social_copy") else None
+        save_clip(job, cid, presentation=pres or None, fields=fields)
+        changed.append(cid)
+    return changed
+
+
+def set_cover(job: Path, cid: str, frame: int) -> dict[str, Any]:
+    return save_clip(job, cid, presentation={"coverFrame": max(0, int(frame))})
+
+
+def set_style(job: Path, cid: str, style: dict[str, Any]) -> dict[str, Any]:
+    plan = read_json(_plan_path(job))
+    clip = _clip(plan, cid)
+    cur = style_from_presentation(clip)
+    sf = {
+        **cur,
+        **{k: style[k] for k in ("edit", "headline", "captions", "accent") if style.get(k)},
+        "elements": {**cur.get("elements", {}), **{k: bool(v) for k, v in (style.get("elements") or {}).items()}},
+    }
+    pres: dict[str, Any] = {"shortformStyle": sf,
+                            "captionPreset": SHORTFORM_TO_CLIPFORGE_CAP.get(sf["captions"], "widescreen-clean")}
+    hook = dict((clip.get("presentation") or {}).get("openingHook") or {})
+    if hook and sf["headline"] != "none":
+        hook["model"] = SHORTFORM_TO_HOOK_MODEL.get(sf["headline"], hook.get("model", "editorial"))
+        pres["openingHook"] = hook
+    return save_clip(job, cid, presentation=pres)
+
+
+ZOOM_DEFAULT = {"anchor": "face", "intensity": 10, "curve": "suave"}
+
+
+def zoom_of(clip: dict[str, Any]) -> dict[str, Any]:
+    """Zoom do corte. Sem presentation.zoom, o modo vem do elemento antigo "zoom nos cortes"."""
+    pres = clip.get("presentation") or {}
+    z = dict(pres.get("zoom") or {})
+    if "mode" not in z:
+        z["mode"] = "cuts" if style_from_presentation(clip)["elements"].get("zoomCuts", True) else "off"
+    return {**ZOOM_DEFAULT, **z}
+
+
+def set_joins(job: Path, cid: str, mode: str, ms: float) -> dict[str, Any]:
+    if mode not in ("none", "j", "l"):
+        raise ValueError("Emenda: none, j ou l.")
+    return save_clip(job, cid, presentation={"joins": {"mode": mode, "ms": round(max(0.0, min(400.0, float(ms))))}})
+
+
+def set_zoom(job: Path, cid: str, patch: dict[str, Any]) -> dict[str, Any]:
+    clip = _clip(read_json(_plan_path(job)), cid)
+    z = zoom_of(clip)
+    for k in ("mode", "anchor", "curve"):
+        if patch.get(k):
+            z[k] = str(patch[k])
+    for k in ("x", "y", "intensity"):
+        if patch.get(k) is not None:
+            z[k] = round(float(patch[k]), 1)
+    sf = style_from_presentation(clip)
+    sf["elements"] = {**sf.get("elements", {}), "zoomCuts": z["mode"] == "cuts"}
+    return save_clip(job, cid, presentation={"zoom": z, "shortformStyle": sf})
+
+
+def toggle_zoom_segment(job: Path, cid: str, start: float, end: float, on: bool | None = None,
+                        override: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Liga/desliga a ênfase (punch-in) num trecho entre cortes; override opcional de âncora/intensidade."""
+    clip = _clip(read_json(_plan_path(job)), cid)
+    segs = list((clip.get("presentation") or {}).get("zoomSegments") or [])
+    a, b = sorted((float(start), float(end)))
+    mid = (a + b) / 2
+    hit = [z for z in segs if z["sourceStart"] - 0.05 <= mid <= z["sourceEnd"] + 0.05]
+    if hit and (on is None or on is False or override):
+        segs = [z for z in segs if z not in hit]
+    if (not hit and on is not False) or (hit and override):
+        item = {"sourceStart": round(a, 3), "sourceEnd": round(b, 3)}
+        base = hit[0] if hit else {}
+        for k in ("anchor", "x", "y", "intensity"):
+            v = (override or {}).get(k, base.get(k))
+            if v is not None:
+                item[k] = v
+        segs.append(item)
+    segs.sort(key=lambda z: z["sourceStart"])
+    pres: dict[str, Any] = {"zoomSegments": segs}
+    z = zoom_of(clip)
+    if segs and z["mode"] != "marked":
+        # Marcar um trecho é pedir o modo "só nos trechos marcados".
+        sf = style_from_presentation(clip)
+        sf["elements"] = {**sf.get("elements", {}), "zoomCuts": False}
+        pres.update(zoom={**z, "mode": "marked"}, shortformStyle=sf)
+    return save_clip(job, cid, presentation=pres)
+
+
+def trim_gap(job: Path, cid: str, start: float, end: float, new_start: float, new_end: float) -> dict[str, Any]:
+    """Ajuste à mão das bordas de uma lacuna (silêncio ou corte): vira corte/restauração manual,
+    que o recálculo do slider de pausas não sobrescreve."""
+    plan = read_json(_plan_path(job))
+    clip = _clip(plan, cid)
+    ranges = load_edl(job, clip)["ranges"]
+    meta = load_meta(job, cid)
+    beat = clip.get("title", cid)
+    a, b, na, nb = float(start), float(end), float(new_start), float(new_end)
+    if nb - na < 0.03:
+        raise ValueError("A lacuna ficaria vazia: clique nela para restaurar.")
+    cuts, restored = meta.get("manual_cuts") or [], meta.get("restored") or []
+    ops: list[tuple[float, float, bool]] = []
+    if na < a:
+        ops.append((na, a, True))
+    elif na > a:
+        ops.append((a, na, False))
+    if nb > b:
+        ops.append((b, nb, True))
+    elif nb < b:
+        ops.append((nb, b, False))
+    for x, y, remove in ops:
+        if remove:
+            ranges = subtract_span(ranges, x, y)
+            cuts, restored = _spans_add(cuts, x, y), _spans_sub(restored, x, y)
+        else:
+            ranges = add_span(ranges, x, y, beat)
+            cuts, restored = _spans_sub(cuts, x, y), _spans_add(restored, x, y)
+    if not ranges:
+        raise ValueError("O corte precisa manter ao menos um trecho.")
+    return save_clip(job, cid, ranges=ranges, meta_update={"manual_cuts": cuts, "restored": restored})
+
+
+# --------------------------------------------------------------------------- player props
+
+def _remap_track(job: Path, cid: str, ranges: list[dict[str, Any]], joins: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """Tracking (tempo de fonte) → tempo do corte, seguindo a IMAGEM (que o J/L-cut desloca)."""
+    f = preview_dir(job, cid) / "track-source.json"
+    if not f.is_file():
+        return []
+    out = []
+    vr = joins_mod.video_ranges(ranges, joins)
+    starts, cur = [], 0.0
+    for a, b in vr:
+        starts.append(cur)
+        cur += b - a
+    for p in read_json(f).get("points", []):
+        ts = float(p["ts"])
+        for (a, b), t0 in zip(vr, starts):
+            if a <= ts <= b:
+                out.append({"t": round(t0 + ts - a, 3), "cx": p["cx"], "cy": p.get("cy", 0.5)})
+                break
+    return out
+
+
+def player_props(job: Path, cid: str) -> dict[str, Any]:
+    """Props da ShortformComposition para o @remotion/player: as mesmas do render, tocando o proxy por trechos."""
+    plan = read_json(_plan_path(job))
+    clip = _clip(plan, cid)
+    pres = clip.get("presentation") or {}
+    pdir = preview_dir(job, cid)
+    edl = load_edl(job, clip)
+    ranges = edl["ranges"]
+    entry = {m["clip_id"]: m for m in load_proxy_manifest(job)}.get(cid)
+    if not entry or not (work(job, "proxies") / entry["proxy_filename"]).is_file():
+        # Proxy é descartável (limpeza de _trabalho/): refaz só ele, a edição fica no edl/meta.
+        entry = ensure_proxy(job, plan, clip, start=min(float(r["start"]) for r in ranges),
+                             end=max(float(r["end"]) for r in ranges))
+    h0 = float(entry["headroom_start"])
+    if not (pdir / "edit-data.json").is_file():
+        rebuild_derived(job, plan, clip, edl)
+    total = round(sum(float(r["end"]) - float(r["start"]) for r in ranges), 3)
+    ver = (work(job, "proxies") / entry["proxy_filename"]).stat().st_size
+    tl = timeline(ranges)
+    sfx = work(job, "sfx") / f"{cid}.wav"
+    return {
+        "clipId": cid,
+        "title": clip.get("title", cid),
+        "videoSrc": "",
+        "inPointSeconds": 0,
+        "outPointSeconds": total,
+        "proxyHeadroomStart": 0,
+        **{k: pres[k] for k in ("staticCameraX", "scenes") if k in pres},
+        "containSource": not ({"staticCameraX", "scenes"} & pres.keys()),
+        "captions": read_json(pdir / "captions.json") if (pdir / "captions.json").is_file() else [],
+        "cues": read_json(pdir / "caption-cues.json") if (pdir / "caption-cues.json").is_file() else [],
+        "editData": read_json(pdir / "edit-data.json"),
+        "track": _remap_track(job, cid, ranges, joins_mod.joins_of(pres)),
+        "mattingOverlays": [],
+        "cutFrames": [round(row["video_start_in_output"] * FPS) for row in tl[1:]],
+        **({"sfxSrc": f"sfx/{cid}"} if sfx.is_file() and sfx.stat().st_size > 44 else {}),
+        # Imagem e áudio em trilhas separadas: o J/L-cut desloca só o corte de imagem.
+        "segments": [
+            {"src": f"/proxy/{cid}?v={ver}", "fromSec": round(a - h0, 3), "durSec": round(b - a, 3)}
+            for a, b in joins_mod.video_ranges(ranges, joins_mod.joins_of(pres))
+        ],
+        "audioSegments": [
+            {"src": f"/proxy/{cid}?v={ver}", "fromSec": round(float(r["start"]) - h0, 3), "durSec": round(float(r["end"]) - float(r["start"]), 3)}
+            for r in ranges
+        ],
+        "durationInFrames": max(1, round(total * FPS)),
+    }
+
+
+def clip_words(job: Path, cid: str, context: float = 8.0) -> dict[str, Any]:
+    """Palavras do trecho e do entorno, marcadas como dentro, removidas (silêncio/manual) ou fora das bordas."""
+    plan = read_json(_plan_path(job))
+    clip = _clip(plan, cid)
+    edl = load_edl(job, clip)
+    ranges = edl["ranges"]
+    tl = timeline(ranges)
+    s, e = float(ranges[0]["start"]), float(ranges[-1]["end"])
+    emph = {(int(x.get("segmentId", -1)), int(x.get("wordIndex", -1))) for x in (clip.get("presentation") or {}).get("emphasisWords") or []}
+    words = []
+    for seg in _transcript(job).get("segments", []):
+        for wi, w in enumerate(seg.get("words") or []):
+            ws = float(w.get("source_start", w["start"]))
+            we = float(w.get("source_end", w["end"]))
+            if we < s - context or ws > e + context:
+                continue
+            mid = (ws + we) / 2
+            out_t = None
+            kept = 0.0
+            for r, row in zip(ranges, tl):
+                ov = min(we, float(r["end"])) - max(ws, float(r["start"]))
+                if ov > 0:
+                    if out_t is None:
+                        out_t = round(row["video_start_in_output"] + max(0.0, ws - float(r["start"])), 3)
+                    kept += ov
+            # Timestamps de palavra costumam invadir a pausa: só conta como removida se quase nada ficou.
+            if out_t is not None and kept < min(0.18, 0.5 * max(0.01, we - ws)):
+                out_t = None
+            state = "in" if out_t is not None else ("cut" if s <= mid <= e else "out")
+            words.append({"seg": int(seg.get("id", -1)), "wi": wi, "text": w["word"].strip(), "start": round(ws, 3),
+                          "end": round(we, 3), "state": state, "t": out_t, "emph": (int(seg.get("id", -1)), wi) in emph})
+    meta = load_meta(job, cid)
+    silences, min_pause = silence_settings(meta, load_preset(job))
+    manual = meta.get("manual_cuts") or []
+    touched = manual + (meta.get("restored") or [])
+    gaps = []
+    for r0, r1 in zip(ranges, ranges[1:]):
+        a, b = float(r0["end"]), float(r1["start"])
+        if b - a < 0.02:
+            continue
+        ov = sum(max(0.0, min(b, y) - max(a, x)) for x, y in manual)
+        gaps.append({"start": round(a, 3), "end": round(b, 3), "dur": round(b - a, 3),
+                     "kind": "manual" if ov >= 0.5 * (b - a) else "silence",
+                     "adjusted": any(x <= b + 0.02 and y >= a - 0.02 for x, y in touched),
+                     "t": round(sum(float(r["end"]) - float(r["start"]) for r in ranges if float(r["end"]) <= a + 1e-6), 3)})
+    for w in words:
+        if w["state"] == "cut":
+            g = next((g for g in gaps if g["start"] - 0.05 <= (w["start"] + w["end"]) / 2 <= g["end"] + 0.05), None)
+            w["cut"] = g["kind"] if g else "silence"
+    return {
+        "clip_id": cid,
+        "gaps": gaps,
+        "total": round(sum(float(r["end"]) - float(r["start"]) for r in ranges), 3),
+        "ranges": [{"start": r["start"], "end": r["end"]} for r in ranges],
+        "window": [round(s - context, 3), round(e + context, 3)],
+        "words": words,
+        "silences": {"enabled": silences, "min_pause_ms": round(min_pause * 1000),
+                     "min_keep_ms": round(min_keep_setting(meta, load_preset(job)) * 1000),
+                     "ignored": int((meta.get("silence_stats") or {}).get("ignored", 0))},
+        "edited_at": meta.get("edited_at"),
+    }
+
+
+def waveform(job: Path, cid: str) -> dict[str, Any]:
+    """Picos de áudio do proxy (cache em preview/<id>/proxy-waveform.json), com o início do proxy em tempo de fonte."""
+    entry = {m["clip_id"]: m for m in load_proxy_manifest(job)}.get(cid)
+    if not entry:
+        return {"peaksPerSec": 0, "max": [], "start": 0}
+    proxy = work(job, "proxies") / entry["proxy_filename"]
+    out = preview_dir(job, cid) / "proxy-waveform.json"
+    if not out.is_file() or out.stat().st_mtime < proxy.stat().st_mtime:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        gen_waveform(proxy, out, bins_per_sec=50)
+    data = read_json(out)
+    return {"peaksPerSec": data.get("peaksPerSec", 50), "max": data.get("max") or data.get("peaks") or [],
+            "start": float(entry["headroom_start"])}
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(description="Veste os cortes aprovados na curadoria com o preset do canal (sem LLM).")
+    p.add_argument("--job-dir", required=True, type=Path)
+    p.add_argument("--preset")
+    p.add_argument("--workspace", type=Path, default=REPO)
+    p.add_argument("--force", action="store_true", help="Refaz cortes já vestidos (descarta ajustes de borda).")
+    p.add_argument("--apply-curation", type=Path, help="Grava a curadoria complementar (JSON) no plano, sem vestir.")
+    p.add_argument("--repair-words", choices=["check", "apply"], help="Palavras comidas pelo corte de silêncio: listar ou devolver.")
+    args = p.parse_args(argv)
+    if args.repair_words:
+        print(json.dumps(repair_eaten_words(args.job_dir, dry_run=args.repair_words == "check"), ensure_ascii=False, indent=1))
+        return 0
+    if args.apply_curation:
+        done = apply_curation(args.job_dir, json.loads(args.apply_curation.read_text(encoding="utf-8-sig")))
+        print(json.dumps({"applied": done}, ensure_ascii=False))
+        return 0
+    res = dress_job(args.job_dir, preset_name=args.preset, workspace=args.workspace.resolve(), force=args.force)
+    print(json.dumps({k: v for k, v in res.items() if k != "clips"} | {"clips": len(res["clips"])}, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

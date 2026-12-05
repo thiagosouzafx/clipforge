@@ -1,0 +1,321 @@
+export type ClipStatus = "pendente" | "editado" | "aprovado" | "ajuste_pedido" | "descartado" | "renderizado";
+
+export interface StyleOption {
+  id: string;
+  name: string;
+  image?: string | null;
+}
+
+export interface ClipStyle {
+  edit: string;
+  headline: string;
+  captions: string;
+  accent: string;
+  elements: Record<string, boolean>;
+  note: string;
+}
+
+export interface Review {
+  role: "A" | "B" | "C";
+  status: "passa" | "revisar" | "rejeitar" | "blocked";
+  note: string;
+}
+
+export interface Clip {
+  id: string;
+  version: number;
+  title: string;
+  start: number;
+  end: number;
+  duration: number;
+  hook: string;
+  hook_lines: string[];
+  hook_accent_line: number | null;
+  hook_label: string | null;
+  cover_frame: number | null;
+  central_idea: string;
+  ending: string;
+  voice: string | null;
+  voice_label: string | null;
+  reviews: Review[];
+  status: ClipStatus;
+  adjust_notes: string[];
+  preview: { url: string | null; kind: "final" | "cut" | null };
+  style: ClipStyle;
+  style_options: { captions: StyleOption[]; headlines: StyleOption[] };
+  dressed: boolean;
+  edited_after_approval: boolean;
+  text_style: TextStyle;
+  history?: History;
+  zoom?: ZoomCfg;
+  zoom_segments?: ZoomSegment[];
+  joins?: Joins;
+}
+
+export interface TextLook {
+  font?: string;
+  emphFont?: string;
+  uppercase?: boolean;
+  shadow?: boolean;
+  stroke?: number;
+  glow?: boolean;
+  box?: boolean;
+  boxOpacity?: number;
+  emphColor?: string;
+}
+
+export interface CaptionLook extends TextLook {
+  y?: number;
+  align?: "left" | "center" | "right";
+  maxWidth?: number;
+  scale?: number;
+  wordsPerLine?: number;
+}
+
+export interface HookLook extends TextLook {
+  align?: "left" | "center" | "right";
+  y?: number;
+  maxWidth?: number;
+  scale?: number;
+  startSec?: number;
+  endSec?: number;
+  anim?: "subir" | "fade" | "pop" | "nenhuma";
+  labelShow?: boolean;
+  labelPos?: "above" | "below";
+  labelBg?: string;
+  labelColor?: string;
+  labelFont?: string;
+  labelUppercase?: boolean;
+}
+
+export interface TextStyle {
+  hook?: HookLook;
+  captions?: CaptionLook;
+}
+
+/** Patch de tipografia: null volta o campo ao padrão do estilo. */
+export type LookPatch<T> = { [K in keyof T]?: T[K] | null };
+export interface TextStylePatch {
+  hook?: LookPatch<HookLook>;
+  captions?: LookPatch<CaptionLook>;
+}
+
+export interface FontInfo {
+  path: string;
+  label: string;
+}
+
+/** Props da ShortformComposition (as mesmas do render) mais a duração em frames. */
+export type PlayerProps = Record<string, unknown> & {
+  durationInFrames: number;
+  editData: { hook?: { lines?: string[]; enabled?: boolean } } & Record<string, unknown>;
+};
+
+export interface Word {
+  seg: number;
+  wi: number;
+  text: string;
+  start: number;
+  end: number;
+  state: "in" | "cut" | "out";
+  t: number | null;
+  emph: boolean;
+  /** Por que está fora do corte (só em state "cut"). */
+  cut?: "silence" | "manual";
+}
+
+export interface Gap {
+  start: number;
+  end: number;
+  dur: number;
+  kind: "silence" | "manual";
+  /** Tempo da junção no resultado. */
+  t: number;
+  /** Borda ajustada à mão (o slider de pausas não sobrescreve). */
+  adjusted?: boolean;
+}
+
+export type ZoomMode = "off" | "cuts" | "marked";
+export type ZoomAnchor = "face" | "center" | "upper" | "free";
+export interface ZoomCfg {
+  mode: ZoomMode;
+  anchor: ZoomAnchor;
+  x?: number;
+  y?: number;
+  intensity: number;
+  curve: "seco" | "suave";
+}
+export interface ZoomSegment {
+  sourceStart: number;
+  sourceEnd: number;
+  anchor?: ZoomAnchor;
+  x?: number;
+  y?: number;
+  intensity?: number;
+}
+export interface Joins {
+  mode: "none" | "j" | "l";
+  ms: number;
+}
+
+export interface ClipWords {
+  clip_id: string;
+  ranges: { start: number; end: number }[];
+  window: [number, number];
+  words: Word[];
+  gaps: Gap[];
+  total: number;
+  silences: { enabled: boolean; min_pause_ms: number; min_keep_ms?: number; ignored?: number };
+  edited_at: string | null;
+}
+
+export interface Wave {
+  peaksPerSec: number;
+  max: number[];
+  start: number;
+}
+
+export interface History {
+  undo: number;
+  redo: number;
+  undoLabel: string | null;
+  redoLabel: string | null;
+}
+
+export interface EditResult {
+  ok: boolean;
+  props: PlayerProps;
+  words: ClipWords;
+  history?: History;
+  label?: string;
+}
+
+export interface RenderStatus {
+  running: boolean;
+  started_at: string | null;
+  finished_at: string | null;
+  returncode: number | null;
+  total: number;
+  done: number;
+  failed: string[];
+  current: string | null;
+  cancelled?: boolean;
+  progress?: RenderProgress | null;
+  outputs?: { id: string; title: string; url: string; path: string }[];
+  delivery_dir?: string;
+}
+
+/** render-progress.json: progresso real por frame, escrito pelo produtor a cada ~0,5 s. */
+export interface RenderProgress {
+  updated_at: number;
+  started_at: number;
+  total: number;
+  index: number;
+  clip_id: string | null;
+  title: string | null;
+  stage: string;
+  pct: number;
+  batch_pct: number;
+  frames_done: number;
+  frames_total: number;
+  render_fps: number | null;
+  eta_clip_s: number | null;
+  eta_batch_s: number | null;
+  done: string[];
+  failed: string[];
+  elapsed_s: number;
+  thumb: boolean;
+  finished: boolean;
+  delivery: string | null;
+}
+
+export interface Batch {
+  project_id: string;
+  job: string;
+  clips: Clip[];
+  progress: { total: number; approved: number } & Record<ClipStatus, number>;
+  render: RenderStatus | null;
+}
+
+async function call<T>(path: string, body?: unknown): Promise<T> {
+  const res = await fetch(path, body === undefined ? undefined : {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data as T;
+}
+
+export const api = {
+  batch: () => call<Batch>("/api/batch"),
+  renderStatus: () => call<RenderStatus>("/api/render-status"),
+  approve: (id: string) => call("/api/approve-clip", { clip_id: id, note: "Aprovado no painel de revisão." }),
+  requestChange: (id: string, note: string) => call("/api/request-change", { id, note }),
+  discard: (id: string, undo = false) => call("/api/discard", { id, undo }),
+  renderApproved: () => call<RenderStatus>("/api/render-approved", {}),
+  renderCancel: () => call<RenderStatus>("/api/render-cancel", {}),
+  openFolder: () => call<{ ok: boolean; path: string }>("/api/open-folder", {}),
+  cleanInfo: () => call<{ bytes: number; human: string; running: boolean }>("/api/clean-info"),
+  clean: () => call<{ freed: string; failed: string[] }>("/api/clean", {}),
+  selectClip: (id: string) => call("/api/select-clip", { clip_id: id }),
+  props: (id: string) => call<PlayerProps>(`/api/clip-props/${encodeURIComponent(id)}`),
+  words: (id: string) => call<ClipWords>(`/api/clip-words/${encodeURIComponent(id)}`),
+  wave: (id: string) => call<Wave>(`/api/clip-wave/${encodeURIComponent(id)}`),
+  visualScope: (id: string) =>
+    call<{ change: { id: string; title: string }[]; approved: string[] }>(`/api/visual-scope/${encodeURIComponent(id)}`),
+  fonts: () => call<{ fonts: FontInfo[] }>("/api/fonts"),
+  edit: (action: string, id: string, body: Record<string, unknown> = {}) =>
+    call<EditResult>(`/api/clip/${action}`, { id, ...body }),
+};
+
+export function fmtTime(sec: number, withFraction = true): string {
+  const s = Math.max(0, sec);
+  const m = Math.floor(s / 60);
+  const rest = s - m * 60;
+  const whole = Math.floor(rest);
+  const base = `${String(m).padStart(2, "0")}:${String(whole).padStart(2, "0")}`;
+  return withFraction ? `${base}.${String(Math.floor((rest - whole) * 100)).padStart(2, "0")}` : base;
+}
+
+export function fmtDuration(sec: number): string {
+  return `${sec.toFixed(1).replace(".", ",")} s`;
+}
+
+/** Aplica um patch (null remove o campo) sobre o textStyle atual. */
+export function mergeTextStyle(cur: TextStyle, patch: TextStylePatch): TextStyle {
+  const out: TextStyle = { ...cur };
+  for (const part of ["hook", "captions"] as const) {
+    const p = patch[part];
+    if (!p) continue;
+    const merged: Record<string, unknown> = { ...(cur[part] ?? {}) };
+    for (const [k, v] of Object.entries(p)) {
+      if (v === null || v === undefined) delete merged[k];
+      else merged[k] = v;
+    }
+    out[part] = merged as never;
+  }
+  return out;
+}
+
+/** Junta patches pendentes (para um único POST com debounce), mantendo os null. */
+export function mergePatch(a: TextStylePatch, b: TextStylePatch): TextStylePatch {
+  return {
+    ...(a.hook || b.hook ? { hook: { ...(a.hook ?? {}), ...(b.hook ?? {}) } } : {}),
+    ...(a.captions || b.captions ? { captions: { ...(a.captions ?? {}), ...(b.captions ?? {}) } } : {}),
+  };
+}
+
+/** Prévia instantânea: a mesma tipografia nas props da composição, antes do backend responder. */
+export function withTextStyle(props: PlayerProps, ts: TextStyle): PlayerProps {
+  const ed = (props.editData ?? {}) as Record<string, any>;
+  return {
+    ...props,
+    editData: {
+      ...ed,
+      hook: ts.hook ? { ...(ed.hook ?? {}), look: ts.hook } : ed.hook,
+      captionConfig: ts.captions ? { ...(ed.captionConfig ?? {}), look: ts.captions } : ed.captionConfig,
+    },
+  };
+}

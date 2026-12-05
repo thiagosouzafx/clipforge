@@ -1,0 +1,4 @@
+# Dependências diretas de desenvolvimento para validação de contratos e testes
+# Para instalar o lockfile correspondente:
+#   pip install -r requirements-dev.lock
+-r requirements.txt

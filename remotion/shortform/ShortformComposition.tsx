@@ -1,0 +1,399 @@
+import React from "react";
+import {
+  AbsoluteFill,
+  Audio,
+  Easing,
+  OffthreadVideo,
+  Sequence,
+  interpolate,
+  staticFile,
+  useCurrentFrame,
+  useVideoConfig,
+} from "remotion";
+import { useCaptionFonts } from "../captions/fonts";
+import { BehindWordsOverlay, CutFlashes, HookIntro, InsertsOverlay, SplitFrameOverlay } from "./ShortformCustomGraphics";
+import { ShortformScatterCaptions } from "./ShortformScatterCaptions";
+import { ShortformSimpleCaptions } from "./ShortformSimpleCaptions";
+import { ShortformStackedCaptions } from "./ShortformStackedCaptions";
+import { applyLook, captionBox, useLookFonts, type CaptionLook, type HookLook } from "./textStyle";
+import type { ShortformEditData, ShortformProps, ShortformTrackPoint, ShortformWord, StackedCue } from "./types";
+
+const KaraokeCaptions: React.FC<{
+  words: ShortformWord[];
+  accent?: string;
+  bottomPct?: number;
+  look?: CaptionLook;
+}> = ({ words, accent = "#ff7713", bottomPct = 24, look }) => {
+  const perLine = look?.wordsPerLine ?? 3;
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const nowMs = (frame / fps) * 1000;
+
+  const lines = React.useMemo(() => {
+    const out: Array<{ words: ShortformWord[]; startMs: number; endMs: number }> = [];
+    let cur: ShortformWord[] = [];
+    for (const w of words) {
+      cur.push(w);
+      if (cur.length >= perLine || /[.,!?…]$/.test(w.text)) {
+        out.push({ words: cur, startMs: cur[0].startMs, endMs: cur[cur.length - 1].endMs + 240 });
+        cur = [];
+      }
+    }
+    if (cur.length) {
+      out.push({ words: cur, startMs: cur[0].startMs, endMs: cur[cur.length - 1].endMs + 320 });
+    }
+    return out;
+  }, [words, perLine]);
+
+  const active = lines.find((ln) => nowMs >= ln.startMs && nowMs <= ln.endMs);
+  if (!active) return null;
+
+  return (
+    <div
+      style={{
+        position: "absolute",
+        left: 72,
+        right: 72,
+        bottom: `${bottomPct}%`,
+        display: "flex",
+        flexWrap: "wrap",
+        justifyContent: "center",
+        alignItems: "baseline",
+        gap: "8px 18px",
+        pointerEvents: "none",
+        zIndex: 55,
+        ...(look ? captionBox(look, bottomPct, 72) : {}),
+      }}
+    >
+      {active.words.map((w, idx) => {
+        const startFrame = Math.round((w.startMs / 1000) * fps);
+        const p = interpolate(frame, [startFrame, startFrame + 7], [0, 1], {
+          extrapolateLeft: "clamp",
+          extrapolateRight: "clamp",
+          easing: Easing.out(Easing.cubic),
+        });
+        const isCurrent = nowMs >= w.startMs && nowMs <= w.endMs + 90;
+        const emphasized = Boolean(w.emphasized);
+        return (
+          <span
+            key={idx}
+            style={applyLook({
+              fontFamily: "'Poppins', sans-serif",
+              fontWeight: 900,
+              fontSize: emphasized ? 68 : 61,
+              lineHeight: 1.08,
+              color: emphasized ? accent : isCurrent ? "#FFFFFF" : "rgba(255,255,255,0.88)",
+              opacity: p,
+              transform: `translateY(${((1 - p) * 34).toFixed(1)}px) scale(${isCurrent ? 1.04 : 1})`,
+              textShadow: emphasized
+                ? `0 5px 24px ${accent}77, 0 4px 16px rgba(0,0,0,0.92)`
+                : "0 5px 20px rgba(0,0,0,0.92)",
+            }, look, { emph: emphasized, glowColor: emphasized ? accent : "#FFFFFF" })}
+          >
+            {w.text}
+          </span>
+        );
+      })}
+    </div>
+  );
+};
+
+function interpolateTrackX(track: ShortformTrackPoint[] | undefined, tSec: number): number | null {
+  if (!track || !track.length) return null;
+  if (tSec <= track[0].t) return track[0].cx * 1920;
+  if (tSec >= track[track.length - 1].t) return track[track.length - 1].cx * 1920;
+  for (let i = 0; i < track.length - 1; i++) {
+    const a = track[i];
+    const b = track[i + 1];
+    if (tSec >= a.t && tSec <= b.t) {
+      const span = Math.max(0.001, b.t - a.t);
+      const u = (tSec - a.t) / span;
+      return (a.cx + (b.cx - a.cx) * u) * 1920;
+    }
+  }
+  return 960;
+}
+
+function interpolateTrackY(track: ShortformTrackPoint[] | undefined, tSec: number): number | null {
+  if (!track || !track.length) return null;
+  const cy = (p: ShortformTrackPoint) => (typeof p.cy === "number" ? p.cy : 0.4);
+  if (tSec <= track[0].t) return cy(track[0]);
+  if (tSec >= track[track.length - 1].t) return cy(track[track.length - 1]);
+  for (let i = 0; i < track.length - 1; i++) {
+    const a = track[i];
+    const b = track[i + 1];
+    if (tSec >= a.t && tSec <= b.t) {
+      const u = (tSec - a.t) / Math.max(0.001, b.t - a.t);
+      return cy(a) + (cy(b) - cy(a)) * u;
+    }
+  }
+  return null;
+}
+
+type ZoomCut = NonNullable<ShortformEditData["zoomCuts"]>[number];
+
+/** Zoom ativo neste frame (ou null). */
+function activeZoom(tSec: number, editData: ShortformEditData): ZoomCut | null {
+  for (const zc of editData.zoomCuts || []) if (tSec >= zc.start && tSec <= zc.end) return zc;
+  return null;
+}
+
+function computeDynamicScale(frame: number, fps: number, durationInFrames: number, editData: ShortformEditData): number {
+  const elems = editData.elements || editData.style?.elements || {};
+  const tSec = frame / fps;
+  let scale = 1.0;
+
+  if (elems.zoomAuto !== false) {
+    scale += interpolate(frame, [0, Math.max(60, durationInFrames)], [0, 0.045], {
+      extrapolateLeft: "clamp",
+      extrapolateRight: "clamp",
+    });
+  }
+
+  // A lista já vem filtrada pelo modo (off / todas as emendas / só trechos marcados) no edit-data.
+  const zc = activeZoom(tSec, editData);
+  if (zc) {
+    const seco = zc.curve === "seco";
+    const rampIn = seco ? 1 / fps : 0.25;
+    const rampOut = seco ? 1 / fps : 0.22;
+    const zIn = interpolate(tSec - zc.start, [0, rampIn], [1, zc.scale || 1.1], {
+      extrapolateLeft: "clamp",
+      extrapolateRight: "clamp",
+      easing: Easing.out(Easing.cubic),
+    });
+    const zOut = interpolate(zc.end - tSec, [0, rampOut], [1, zc.scale || 1.1], {
+      extrapolateLeft: "clamp",
+      extrapolateRight: "clamp",
+    });
+    scale *= Math.min(zIn, zOut);
+  }
+  void elems;
+  return scale;
+}
+
+/** Vídeo da composição: um arquivo único (render) ou a sequência de trechos do proxy (prévia ao vivo). */
+const SourceVideo: React.FC<{
+  props: ShortformProps;
+  startFromFrame: number;
+  style: React.CSSProperties;
+}> = ({ props, startFromFrame, style }) => {
+  const { fps } = useVideoConfig();
+  const segments = props.segments;
+  if (!segments || !segments.length) {
+    return <OffthreadVideo src={staticFile(props.videoSrc)} trimBefore={startFromFrame} style={style} />;
+  }
+  const audio = props.audioSegments && props.audioSegments.length ? props.audioSegments : null;
+  // Fronteiras em frames acumulando segundos (não durações arredondadas), para imagem e áudio somarem igual.
+  const place = (list: { durSec: number }[]) => {
+    let acc = 0;
+    return list.map((seg) => {
+      const from = Math.round(acc * fps);
+      acc += seg.durSec;
+      return { from, dur: Math.max(1, Math.round(acc * fps) - from) };
+    });
+  };
+  const vPos = place(segments);
+  const aPos = audio ? place(audio) : [];
+  return (
+    <>
+      {segments.map((seg, i) => (
+        <Sequence key={`v${i}`} from={vPos[i].from} durationInFrames={vPos[i].dur} premountFor={fps}>
+          <OffthreadVideo src={seg.src} trimBefore={Math.round(seg.fromSec * fps)} style={style} muted={Boolean(audio)} />
+        </Sequence>
+      ))}
+      {audio?.map((seg, i) => (
+        <Sequence key={`a${i}`} from={aPos[i].from} durationInFrames={aPos[i].dur} premountFor={fps}>
+          <Audio src={seg.src} trimBefore={Math.round(seg.fromSec * fps)} />
+        </Sequence>
+      ))}
+    </>
+  );
+};
+
+export const ShortformComposition: React.FC<ShortformProps> = (props) => {
+  const fontsReady = useCaptionFonts(["poppins", "playfair", "lora", "inter", "widescreen"]);
+  const frame = useCurrentFrame();
+  const { fps, durationInFrames, width, height } = useVideoConfig();
+
+  const editData: ShortformEditData = props.editData || {};
+  const styleCfg = editData.style || {};
+  const elems = editData.elements || styleCfg.elements || {};
+  const accent = editData.captionConfig?.accent || editData.hook?.accent || styleCfg.accent || "#ff7713";
+  const capLook = editData.captionConfig?.look as CaptionLook | undefined;
+  const hookLook = editData.hook?.look as HookLook | undefined;
+  const capAccent = capLook?.emphColor || accent;
+  const lookFontsReady = useLookFonts([capLook?.font, capLook?.emphFont, hookLook?.font, hookLook?.emphFont, hookLook?.labelFont]);
+  const capStyle = (editData.captionStyle || styleCfg.captions || "karaoke") as string;
+  const words: ShortformWord[] = Array.isArray(props.captions) ? props.captions : [];
+  const cues: StackedCue[] = Array.isArray(props.cues) ? props.cues : [];
+
+  const proxyOffsetSec = Math.max(0, (props.inPointSeconds || 0) - (props.proxyHeadroomStart || 0));
+  const startFromFrame = Math.round(proxyOffsetSec * fps);
+  const clipSec = frame / fps;
+
+  let camX = props.staticCameraX ?? 955;
+  if (Array.isArray(props.scenes) && props.scenes.length) {
+    const activeScene = props.scenes.find((s: any) => frame >= s.startFrame && frame < s.endFrame);
+    if (activeScene) camX = activeScene.cameraX;
+  } else if (elems.tracking && Array.isArray(props.track) && props.track.length) {
+    const tracked = interpolateTrackX(props.track, clipSec);
+    if (tracked !== null) camX = tracked;
+  }
+
+  const dynScale = computeDynamicScale(frame, fps, durationInFrames, editData);
+  const videoWidth169 = 1920 * (16 / 9);
+  const scale169 = 1920 / 1080;
+  const rawLeft = 540 - camX * scale169;
+  const videoLeft = Math.max(1080 - videoWidth169, Math.min(0, rawLeft));
+  const usePortraitContain = Boolean(props.isPortraitSource || props.containSource);
+
+  // Ponto de ancoragem do zoom (% do quadro 9:16). Rosto: posição do tracking na imagem enquadrada.
+  const zoomOrigin = (() => {
+    const zc = activeZoom(clipSec, editData);
+    const a = zc?.anchor;
+    if (!zc || !a) return "50% 42%";
+    if (a === "center") return "50% 50%";
+    if (a === "upper") return "50% 33%";
+    if (a === "free") return `${zc.x ?? 50}% ${zc.y ?? 40}%`;
+    const tx = interpolateTrackX(props.track, clipSec);
+    const ty = interpolateTrackY(props.track, clipSec);
+    if (tx === null) return "50% 33%";
+    const fx = usePortraitContain ? (tx / 1920) * 100 : ((videoLeft + tx * scale169) / 1080) * 100;
+    const fy = ty === null ? 33 : Math.max(15, Math.min(70, ty * 100));
+    return `${Math.max(10, Math.min(90, fx)).toFixed(1)}% ${fy.toFixed(1)}%`;
+  })();
+
+  const hasMatte = Array.isArray(props.mattingOverlays) && props.mattingOverlays.some((m: any) => !m.fallback && m.matteSrc);
+  const activeCueInsert = (editData.splitInserts || []).find((c) => clipSec >= c.start && clipSec <= c.end);
+  const activeSplitVid = (editData.splitVideos || []).find((c) => clipSec >= c.start && clipSec <= c.end);
+  const activeSplitSrc = activeSplitVid?.src || activeCueInsert?.src;
+  // Flash + whoosh só com o elemento "Flash nos cortes" ligado, e espaçados (>= 3 s): as
+  // micro-emendas da remoção de pausas nunca piscam em sequência.
+  const cutFrames = React.useMemo(() => {
+    if (elems.flashCut !== true) return [];
+    const cand =
+      Array.isArray(editData.zoomCuts) && editData.zoomCuts.length
+        ? editData.zoomCuts.map((z) => Math.round(z.start * fps))
+        : Array.isArray(props.cutFrames)
+          ? props.cutFrames
+          : [];
+    const out: number[] = [];
+    for (const f of cand) {
+      if (f > 0 && (!out.length || f - out[out.length - 1] >= 3 * fps)) out.push(f);
+    }
+    return out;
+  }, [props.cutFrames, elems.flashCut, editData.zoomCuts, fps]);
+
+  const hookActive = Boolean(
+    editData.hook?.enabled !== false &&
+      editData.hook?.text &&
+      editData.hook?.style !== "none" &&
+      clipSec <= (hookLook?.endSec ?? (editData.hook?.endSec || 4.2)),
+  );
+  const captionBottomPct = hookActive ? 25 : 22;
+
+  return (
+    <AbsoluteFill style={{ backgroundColor: "#06080F", overflow: "hidden", opacity: fontsReady && lookFontsReady ? 1 : 0.99 }}>
+      <AbsoluteFill
+        style={{
+          transform: `scale(${dynScale.toFixed(4)})`,
+          transformOrigin: zoomOrigin,
+          overflow: "hidden",
+        }}
+      >
+        {usePortraitContain ? (
+          <SourceVideo props={props} startFromFrame={startFromFrame} style={{ width, height, objectFit: "cover" }} />
+        ) : (
+          <div style={{ position: "absolute", top: 0, left: `${videoLeft}px`, width: `${videoWidth169}px`, height: "100%" }}>
+            <SourceVideo props={props} startFromFrame={startFromFrame} style={{ width: "100%", height: "100%" }} />
+          </div>
+        )}
+      </AbsoluteFill>
+
+      {Array.isArray(editData.behind) && editData.behind.length > 0 && (
+        <BehindWordsOverlay entries={editData.behind} accent={accent} />
+      )}
+
+      {hasMatte &&
+        props.mattingOverlays!.map((ov: any, i: number) =>
+          ov.fallback || !ov.matteSrc ? null : (
+            <Sequence key={i} from={ov.startFrame} durationInFrames={Math.max(1, ov.endFrame - ov.startFrame)}>
+              <AbsoluteFill
+                style={{
+                  transform: `scale(${dynScale.toFixed(4)})`,
+                  transformOrigin: zoomOrigin,
+                  zIndex: 22,
+                  pointerEvents: "none",
+                }}
+              >
+                <div style={{ position: "absolute", top: 0, left: `${videoLeft}px`, width: `${videoWidth169}px`, height: "100%" }}>
+                  <OffthreadVideo src={staticFile(ov.matteSrc)} style={{ width: "100%", height: "100%" }} transparent />
+                </div>
+              </AbsoluteFill>
+            </Sequence>
+          ),
+        )}
+
+      <SplitFrameOverlay
+        mode={editData.split?.mode}
+        accent={accent}
+        activeCue={activeCueInsert?.label}
+        activeSrc={activeSplitSrc}
+      />
+      {Array.isArray(editData.inserts) && editData.inserts.length > 0 && (
+        <InsertsOverlay entries={editData.inserts} />
+      )}
+      <AbsoluteFill
+        style={{
+          background:
+            // Só na base, atrás das legendas. Sem vinheta no topo: o hook usa a própria sombra/fundo.
+            "linear-gradient(180deg, rgba(6,8,15,0) 58%, rgba(6,8,15,0.72) 100%)",
+          pointerEvents: "none",
+          zIndex: 30,
+        }}
+      />
+
+      {editData.hook?.text && editData.hook?.enabled !== false && (
+        <HookIntro
+          text={editData.hook.text}
+          label={editData.hook.label}
+          styleMode={editData.hook.style || "outline"}
+          accent={accent}
+          endSec={editData.hook.endSec || 4.2}
+          lines={editData.hook.lines}
+          accentLine={editData.hook.accentLine}
+          look={hookLook}
+        />
+      )}
+
+      {editData.captionsEnabled !== false && capStyle !== "none" && capStyle === "stacked" && cues.length > 0 && (
+        <ShortformStackedCaptions cues={cues} accent={capAccent} bottomPct={captionBottomPct} look={capLook} />
+      )}
+      {editData.captionsEnabled !== false && capStyle === "karaoke" && (
+        <KaraokeCaptions words={words} accent={capAccent} bottomPct={captionBottomPct} look={capLook} />
+      )}
+      {editData.captionsEnabled !== false && capStyle === "scatter" && (
+        <ShortformScatterCaptions words={words} accent={capAccent} look={capLook} />
+      )}
+      {editData.captionsEnabled !== false && (capStyle === "simples" || capStyle === "serifada" || capStyle === "classica") && (
+        <ShortformSimpleCaptions words={words} variant={capStyle} accent={capAccent} bottomPct={captionBottomPct} look={capLook} />
+      )}
+
+      <CutFlashes cutFrames={cutFrames} />
+      {editData.soundtrack?.enabled && editData.soundtrack?.file && (
+        <Audio
+          src={staticFile(editData.soundtrack.file)}
+          volume={(f) =>
+            interpolate(
+              f,
+              [0, 20, Math.max(21, durationInFrames - 40), Math.max(22, durationInFrames)],
+              [0, editData.soundtrack?.volume ?? 0.045, editData.soundtrack?.volume ?? 0.045, 0],
+              { extrapolateLeft: "clamp", extrapolateRight: "clamp" },
+            )
+          }
+        />
+      )}
+      {props.sfxSrc && <Audio src={staticFile(props.sfxSrc)} />}
+    </AbsoluteFill>
+  );
+};

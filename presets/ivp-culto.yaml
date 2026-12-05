@@ -1,0 +1,86 @@
+# Padrão do canal IVP (cultos): como um corte "nasce" depois da curadoria (clipforge.clip_editor dress).
+# O que a curadoria já definiu no corte (shortformStyle, hook, ênfases, capa) vale sobre este preset.
+descricao: Cortes de pregação IVP, 9:16
+style:
+  edit: limpa          # limpa | split | split2
+  headline: realce     # outline | card | realce | misto | none
+  captions: karaoke    # karaoke | stacked | scatter | simples | serifada | none
+  accent: "#ff7713"
+  elements:
+    tracking: true     # enquadramento seguindo o pregador
+    zoomAuto: true
+    zoomCuts: true     # zoom nos cortes de silêncio
+    flashCut: true     # flash + whoosh nos cortes (SFX)
+    musicAI: false
+hook:
+  label: "IVP · CULTO"
+silences:
+  enabled: true
+  min_pause_ms: 300
+  min_keep_ms: 600  # trecho mantido mínimo entre dois cortes (evita jumpcut de 0,1 s)
+  pad_before_ms: 50   # folga mantida antes da fala voltar
+  pad_after_ms: 70    # folga mantida depois do decaimento
+# Emendas: none (seca) | j (áudio do próximo trecho antes da imagem) | l (imagem troca antes do áudio)
+joins:
+  mode: none
+  ms: 160
+# Zoom: off | cuts (em todas as emendas) | marked (só nos trechos marcados como ênfase no painel)
+zoom:
+  mode: marked
+  anchor: face        # face (tracking) | center | upper | free
+  intensity: 10       # % de punch-in
+  curve: suave        # seco | suave
+
+# Tipografia salva pelo painel (salvar como padrão); o painel reescreve daqui para baixo.
+text:
+  captions:
+    font: ivpcast/Widescreen-Ex-Black.ttf
+    shadow: false
+  hook:
+    y: 43
+    maxWidth: 62
+    scale: 0.8
+    font: ivpcast/Widescreen-Ex-Black.ttf
+    shadow: false
+    glow: false
+    uppercase: true
+
+# Visual salvo pelo painel ("Salvar como padrão do projeto"); o painel reescreve daqui para baixo.
+panel:
+  style:
+    edit: limpa
+    headline: misto
+    captions: karaoke
+    accent: '#ff7713'
+    elements:
+      tracking: true
+      zoomAuto: true
+      zoomCuts: true
+      flashCut: false
+      musicAI: false
+  text:
+    captions:
+      font: ivpcast/Widescreen-Ex-Black.ttf
+      shadow: false
+      y: 40.5
+      uppercase: true
+      stroke: 0
+      emphColor: '#478eff'
+      maxWidth: 60
+      wordsPerLine: 1
+      scale: 0.8
+    hook:
+      font: Widescreen-Ex-SemiBold.ttf
+      shadow: false
+      glow: false
+      uppercase: true
+      y: 38
+      scale: 0.85
+      maxWidth: 74
+      align: left
+      emphColor: '#0aadff'
+      labelFont: Widescreen-Ex-SemiBold.ttf
+      startSec: 0.6
+      labelShow: false
+      emphFont: ivpcast/Widescreen-Ex-Black.ttf
+  label: PR. RODRIGO FARIAS

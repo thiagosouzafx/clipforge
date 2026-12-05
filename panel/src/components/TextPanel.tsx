@@ -1,0 +1,639 @@
+import { AlignCenter, AlignLeft, AlignRight, ChevronDown, RotateCcw } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { CaptionLook, Clip, FontInfo, HookLook, LookPatch, TextLook, TextStyle, TextStylePatch } from "../api";
+import { cn } from "../lib";
+import { SAFE_AREA, HOOK_DEFAULTS } from "../../../remotion/shortform/textStyle";
+import { Button } from "./ui/button";
+
+/** O que cada estilo realmente tem: fontes (1 ou 2), efeitos suportados e o visual padrão. */
+interface Caps {
+  fonts: [string] | [string, string];
+  box: boolean;
+  stroke: boolean;
+  /** Valores padrão do estilo (para o estado dos toggles quando o corte não definiu nada). */
+  def: { uppercase: boolean; shadow: boolean; stroke: number; glow: boolean };
+}
+
+const CAPTION_CAPS: Record<string, Caps> = {
+  karaoke: { fonts: ["Poppins Black"], box: true, stroke: true, def: { uppercase: false, shadow: true, stroke: 0, glow: false } },
+  stacked: { fonts: ["Poppins", "Playfair Italic"], box: false, stroke: true, def: { uppercase: false, shadow: true, stroke: 0, glow: false } },
+  scatter: { fonts: ["Lora"], box: true, stroke: true, def: { uppercase: false, shadow: true, stroke: 0, glow: false } },
+  simples: { fonts: ["Poppins Bold"], box: true, stroke: true, def: { uppercase: false, shadow: true, stroke: 0, glow: false } },
+  serifada: { fonts: ["Lora Italic"], box: true, stroke: true, def: { uppercase: false, shadow: true, stroke: 0, glow: false } },
+  classica: { fonts: ["Inter"], box: true, stroke: true, def: { uppercase: true, shadow: true, stroke: 0, glow: false } },
+};
+
+const HOOK_CAPS: Record<string, Caps> = {
+  outline: { fonts: ["Poppins Black"], box: true, stroke: true, def: { uppercase: true, shadow: true, stroke: 3, glow: false } },
+  card: { fonts: ["Poppins Black"], box: false, stroke: false, def: { uppercase: true, shadow: false, stroke: 0, glow: false } },
+  realce: { fonts: ["Poppins Black"], box: false, stroke: false, def: { uppercase: true, shadow: false, stroke: 0, glow: false } },
+  misto: { fonts: ["Poppins Black", "Playfair Italic"], box: true, stroke: true, def: { uppercase: true, shadow: true, stroke: 0, glow: false } },
+};
+
+const fam = (path: string) => `cfp-${path.replace(/[^a-zA-Z0-9]+/g, "-")}`;
+const loadedFonts = new Set<string>();
+
+/** Carrega as fontes de public/fonts no painel, para o nome aparecer na própria fonte. */
+function useFontFaces(fonts: FontInfo[]) {
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    let alive = true;
+    Promise.all(
+      fonts
+        .filter((f) => !loadedFonts.has(f.path))
+        .map(async (f) => {
+          loadedFonts.add(f.path);
+          try {
+            const face = new FontFace(fam(f.path), `url('/fonts/${f.path}')`, { weight: "100 900" });
+            document.fonts.add(await face.load());
+          } catch {
+            /* fonte inválida: fica com a fonte da UI */
+          }
+        }),
+    ).then(() => alive && setTick((t) => t + 1));
+    return () => {
+      alive = false;
+    };
+  }, [fonts]);
+}
+
+function FontPicker({
+  fonts,
+  value,
+  fallback,
+  disabled,
+  onChange,
+}: {
+  fonts: FontInfo[];
+  value?: string;
+  fallback: string;
+  disabled: boolean;
+  onChange: (path: string | null) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: PointerEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
+    window.addEventListener("pointerdown", close);
+    return () => window.removeEventListener("pointerdown", close);
+  }, [open]);
+  const cur = fonts.find((f) => f.path === value);
+  return (
+    <div ref={ref} className="relative min-w-0 flex-1">
+      <button
+        disabled={disabled}
+        onClick={() => setOpen(!open)}
+        className="flex h-8 w-full items-center justify-between gap-2 rounded-[6px] border border-border bg-bg px-2 text-left text-[13px] text-fg hover:border-muted disabled:opacity-50"
+      >
+        <span className="truncate" style={cur ? { fontFamily: fam(cur.path) } : undefined}>
+          {cur ? cur.label : <span className="text-muted">Padrão · {fallback}</span>}
+        </span>
+        <ChevronDown className="size-3.5 shrink-0 text-muted" />
+      </button>
+      {open && (
+        <ul className="absolute z-20 mt-1 max-h-64 w-full overflow-y-auto rounded-[6px] border border-border bg-surface py-1">
+          <li>
+            <button
+              className={cn("block h-8 w-full px-2 text-left text-[12px] text-muted hover:bg-surface-2", !value && "text-fg")}
+              onClick={() => {
+                onChange(null);
+                setOpen(false);
+              }}
+            >
+              Padrão do estilo · {fallback}
+            </button>
+          </li>
+          {fonts.map((f) => (
+            <li key={f.path}>
+              <button
+                className={cn(
+                  "block h-9 w-full truncate px-2 text-left text-[16px] text-fg hover:bg-surface-2",
+                  f.path === value && "bg-surface-2 text-accent",
+                )}
+                style={{ fontFamily: fam(f.path) }}
+                onClick={() => {
+                  onChange(f.path);
+                  setOpen(false);
+                }}
+              >
+                {f.label}
+              </button>
+            </li>
+          ))}
+          <li className="border-t border-border px-2 pt-1.5 pb-1 text-[11px] leading-4 text-muted">
+            Nova fonte: solte o .ttf em public/fonts e recarregue.
+          </li>
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function Chip({ on, disabled, onClick, children }: { on: boolean; disabled: boolean; onClick: () => void; children: ReactNode }) {
+  return (
+    <button
+      disabled={disabled}
+      onClick={onClick}
+      aria-pressed={on}
+      className={cn(
+        "h-7 rounded-[6px] border px-2.5 text-[12px] transition-colors disabled:opacity-50",
+        on ? "border-accent bg-surface-2 text-fg" : "border-border text-muted hover:text-fg",
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
+export function Slider({
+  label,
+  value,
+  min,
+  max,
+  step,
+  fmt,
+  disabled,
+  onChange,
+  onCommit,
+}: {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  fmt: (v: number) => string;
+  disabled: boolean;
+  onChange: (v: number) => void;
+  onCommit?: () => void;
+}) {
+  return (
+    <label className="grid grid-cols-[72px_1fr_44px] items-center gap-2 text-[12px]">
+      <span className="text-muted">{label}</span>
+      <input
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        disabled={disabled}
+        onChange={(e) => onChange(Number(e.target.value))}
+        onPointerUp={onCommit}
+        className="accent-[#F5A524]"
+      />
+      <span className="text-right text-fg tabular-nums">{fmt(value)}</span>
+    </label>
+  );
+}
+
+export function Segmented<T extends string>({
+  value,
+  options,
+  disabled,
+  onChange,
+}: {
+  value: T;
+  options: { id: T; label: ReactNode; title?: string }[];
+  disabled: boolean;
+  onChange: (v: T) => void;
+}) {
+  return (
+    <div className="flex h-7 overflow-hidden rounded-[6px] border border-border">
+      {options.map((o, i) => (
+        <button
+          key={o.id}
+          title={o.title}
+          disabled={disabled}
+          onClick={() => onChange(o.id)}
+          className={cn(
+            "flex flex-1 items-center justify-center px-2 text-[12px] disabled:opacity-50",
+            i > 0 && "border-l border-border",
+            value === o.id ? "bg-surface-2 text-fg" : "text-muted hover:text-fg",
+          )}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+const ACCENT_SWATCHES = ["#ff7713", "#F5A524", "#FFFFFF", "#3FB0FF", "#FF4D6D", "#7CFF6B"];
+
+/** Bloco de tipografia (hook ou legenda): fontes, caixa alta e efeitos, só os que o estilo suporta. */
+function TypoBlock<L extends TextLook>({
+  title,
+  caps,
+  look,
+  fonts,
+  accent,
+  disabled,
+  onChange,
+}: {
+  title: string;
+  caps: Caps;
+  look: L;
+  fonts: FontInfo[];
+  accent: string;
+  disabled: boolean;
+  onChange: (patch: LookPatch<L>, commit?: boolean) => void;
+}) {
+  const up = look.uppercase ?? caps.def.uppercase;
+  const shadow = look.shadow ?? caps.def.shadow;
+  const stroke = look.stroke ?? caps.def.stroke;
+  const glow = look.glow ?? caps.def.glow;
+  const box = Boolean(look.box);
+  const color = look.emphColor ?? accent;
+  const set = (p: LookPatch<TextLook>, commit = true) => onChange(p as LookPatch<L>, commit);
+  return (
+    <div className="space-y-2">
+      <div className="text-[12px] text-muted">{title}</div>
+      <div className="flex items-center gap-2">
+        {caps.fonts.length === 2 && <span className="w-12 shrink-0 text-[12px] text-muted">Base</span>}
+        <FontPicker fonts={fonts} value={look.font} fallback={caps.fonts[0]} disabled={disabled} onChange={(v) => set({ font: v })} />
+      </div>
+      {caps.fonts.length === 2 && (
+        <div className="flex items-center gap-2">
+          <span className="w-12 shrink-0 text-[12px] text-muted">Ênfase</span>
+          <FontPicker fonts={fonts} value={look.emphFont} fallback={caps.fonts[1]} disabled={disabled} onChange={(v) => set({ emphFont: v })} />
+        </div>
+      )}
+      <div className="flex flex-wrap gap-1.5">
+        <Chip on={up} disabled={disabled} onClick={() => set({ uppercase: !up })}>
+          Caixa alta
+        </Chip>
+        <Chip on={shadow} disabled={disabled} onClick={() => set({ shadow: !shadow })}>
+          Sombra
+        </Chip>
+        {caps.stroke && (
+          <Chip on={stroke > 0} disabled={disabled} onClick={() => set({ stroke: stroke > 0 ? 0 : 3 })}>
+            Contorno
+          </Chip>
+        )}
+        <Chip on={glow} disabled={disabled} onClick={() => set({ glow: !glow })}>
+          Brilho
+        </Chip>
+        {caps.box && (
+          <Chip on={box} disabled={disabled} onClick={() => set({ box: !box })}>
+            Fundo
+          </Chip>
+        )}
+      </div>
+      {caps.stroke && stroke > 0 && (
+        <Slider label="Contorno" value={stroke} min={1} max={10} step={0.5} fmt={(v) => `${v} px`} disabled={disabled}
+          onChange={(v) => set({ stroke: v }, false)} onCommit={() => set({}, true)} />
+      )}
+      {caps.box && box && (
+        <Slider label="Opacidade" value={look.boxOpacity ?? 0.7} min={0.1} max={1} step={0.05} fmt={(v) => `${Math.round(v * 100)}%`}
+          disabled={disabled} onChange={(v) => set({ boxOpacity: v }, false)} onCommit={() => set({}, true)} />
+      )}
+      <div className="grid grid-cols-[72px_1fr] items-center gap-2 text-[12px]">
+        <span className="text-muted">Destaque</span>
+        <div className="flex items-center gap-1.5">
+          {ACCENT_SWATCHES.map((c) => (
+            <button
+              key={c}
+              disabled={disabled}
+              onClick={() => set({ emphColor: c.toLowerCase() === accent.toLowerCase() ? null : c })}
+              aria-label={`Cor ${c}`}
+              className={cn("size-5 rounded-[4px] border", color.toLowerCase() === c.toLowerCase() ? "border-fg" : "border-border")}
+              style={{ background: c }}
+            />
+          ))}
+          <input
+            type="color"
+            value={color}
+            disabled={disabled}
+            onChange={(e) => set({ emphColor: e.target.value }, false)}
+            onBlur={() => set({}, true)}
+            className="h-5 w-6 cursor-pointer border-0 bg-transparent p-0"
+            aria-label="Outra cor"
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export type Positioning = "hook" | "captions" | null;
+
+export interface TextHandlers {
+  /** Prévia imediata; commit=true grava (com debounce) no plano. */
+  onText: (patch: TextStylePatch, commit?: boolean) => void;
+  /** Texto do pill (openingHook.label). */
+  onLabel: (label: string) => void;
+  /** Liga as guias de safe area e o arraste do hook ou da legenda no player. */
+  onPositioning: (p: Positioning) => void;
+}
+
+/** Legenda padrão: base em % por estilo (sem hook na tela; com hook a composição sobe para 25%). */
+export const CAPTION_DEFAULT_Y = 22;
+const CAPTION_POS = new Set(["karaoke", "stacked", "simples", "serifada", "classica"]);
+const CAPTION_WPL: Record<string, number> = { karaoke: 3, simples: 4, serifada: 4, classica: 4 };
+
+/** Altura estimada dos blocos (em % de 1920) para a guia e o aviso de sobreposição. */
+export const hookHeightPct = (lines: number, scale: number, pill: boolean) => (((pill ? 38 : 0) + lines * 66) * scale * 100) / 1920;
+export const captionHeightPct = (captions: string, scale: number) =>
+  ((captions === "stacked" ? 3 * 74 : 2 * 72) * scale * 100) / 1920;
+
+const BG_SWATCHES = ["#0A0E16", "#FFFFFF", "#ff7713", "#F5A524", "#3FB0FF", "#FF4D6D"];
+const TEXT_SWATCHES = ["#FFFFFF", "#0B0E14", "#ff7713", "#F5A524"];
+
+function Swatches({ value, options, disabled, onPick }: { value?: string; options: string[]; disabled: boolean; onPick: (c: string | null) => void }) {
+  return (
+    <div className="flex items-center gap-1.5">
+      <button
+        disabled={disabled}
+        onClick={() => onPick(null)}
+        className={cn("h-5 rounded-[4px] border px-1 text-[11px]", !value ? "border-fg text-fg" : "border-border text-muted")}
+      >
+        Padrão
+      </button>
+      {options.map((c) => (
+        <button
+          key={c}
+          disabled={disabled}
+          onClick={() => onPick(c)}
+          aria-label={`Cor ${c}`}
+          className={cn("size-5 rounded-[4px] border", value?.toLowerCase() === c.toLowerCase() ? "border-fg" : "border-border")}
+          style={{ background: c }}
+        />
+      ))}
+      <input
+        type="color"
+        value={value ?? options[0]}
+        disabled={disabled}
+        onChange={(e) => onPick(e.target.value)}
+        className="h-5 w-6 cursor-pointer border-0 bg-transparent p-0"
+        aria-label="Outra cor"
+      />
+    </div>
+  );
+}
+
+export function Row({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="grid grid-cols-[72px_1fr] items-center gap-2 text-[12px]">
+      <span className="text-muted">{label}</span>
+      {children}
+    </div>
+  );
+}
+
+function Collapsible({ title, summary, open, onToggle, children }: { title: string; summary: string; open: boolean; onToggle: () => void; children: ReactNode }) {
+  return (
+    <div className="rounded-[6px] border border-border">
+      <button onClick={onToggle} className="flex h-8 w-full items-center justify-between px-3 text-[12px] text-fg" aria-expanded={open}>
+        {title}
+        <span className="flex items-center gap-2 text-muted">
+          {open ? "arraste na prévia" : summary}
+          <ChevronDown className={cn("size-3.5 transition-transform", open && "rotate-180")} />
+        </span>
+      </button>
+      {open && <div className="space-y-2.5 border-t border-border px-3 py-3">{children}</div>}
+    </div>
+  );
+}
+
+const ALIGN_OPTS = [
+  { id: "left" as const, label: <AlignLeft className="size-3.5" />, title: "Esquerda" },
+  { id: "center" as const, label: <AlignCenter className="size-3.5" />, title: "Centro" },
+  { id: "right" as const, label: <AlignRight className="size-3.5" />, title: "Direita" },
+];
+
+function PillEditor({
+  clip,
+  hook,
+  fonts,
+  disabled,
+  setHook,
+  onLabel,
+}: {
+  clip: Clip;
+  hook: HookLook;
+  fonts: FontInfo[];
+  disabled: boolean;
+  setHook: (p: LookPatch<HookLook>, commit?: boolean) => void;
+  onLabel: (l: string) => void;
+}) {
+  const [text, setText] = useState(clip.hook_label ?? "");
+  useEffect(() => setText(clip.hook_label ?? ""), [clip.id, clip.hook_label]);
+  const show = hook.labelShow !== false && Boolean(clip.hook_label);
+  const commitText = () => text.trim() !== (clip.hook_label ?? "") && onLabel(text.trim());
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between">
+        <span className="text-[12px] text-muted">Pill do hook</span>
+        <label className="flex cursor-pointer items-center gap-1.5 text-[12px] text-fg">
+          <input
+            type="checkbox"
+            className="accent-[#F5A524]"
+            checked={show}
+            disabled={disabled || !clip.hook_label}
+            onChange={(e) => setHook({ labelShow: e.target.checked ? null : false })}
+          />
+          Mostrar
+        </label>
+      </div>
+      <input
+        value={text}
+        maxLength={48}
+        disabled={disabled}
+        placeholder="Texto do pill (ex.: IVP · CULTO 29/11)"
+        onChange={(e) => setText(e.target.value)}
+        onBlur={commitText}
+        onKeyDown={(e) => e.key === "Enter" && commitText()}
+        className="h-8 w-full rounded-[6px] border border-border bg-bg px-2 text-[12px] text-fg focus:border-accent focus:outline-none"
+      />
+      {show && (
+        <>
+          <Row label="Posição">
+            <Segmented
+              value={hook.labelPos ?? "above"}
+              disabled={disabled}
+              onChange={(v) => setHook({ labelPos: v === "above" ? null : v })}
+              options={[
+                { id: "above", label: "Acima do hook" },
+                { id: "below", label: "Abaixo" },
+              ]}
+            />
+          </Row>
+          <Row label="Fonte">
+            <div className="flex items-center gap-1.5">
+              <FontPicker fonts={fonts} value={hook.labelFont} fallback="Poppins" disabled={disabled} onChange={(v) => setHook({ labelFont: v })} />
+              <Chip on={hook.labelUppercase !== false} disabled={disabled} onClick={() => setHook({ labelUppercase: hook.labelUppercase === false ? null : false })}>
+                AA
+              </Chip>
+            </div>
+          </Row>
+          <Row label="Fundo">
+            <Swatches value={hook.labelBg} options={BG_SWATCHES} disabled={disabled} onPick={(c) => setHook({ labelBg: c })} />
+          </Row>
+          <Row label="Texto">
+            <Swatches value={hook.labelColor} options={TEXT_SWATCHES} disabled={disabled} onPick={(c) => setHook({ labelColor: c })} />
+          </Row>
+        </>
+      )}
+    </div>
+  );
+}
+
+export function TextPanel({
+  clip,
+  ts,
+  busy,
+  handlers,
+}: {
+  clip: Clip;
+  ts: TextStyle;
+  busy: boolean;
+  handlers: TextHandlers;
+}) {
+  const [fonts, setFonts] = useState<FontInfo[]>([]);
+  const [open, setOpen] = useState<Positioning>(null);
+  useEffect(() => {
+    void fetch("/api/fonts")
+      .then((r) => r.json())
+      .then((d) => setFonts(d.fonts ?? []))
+      .catch(() => undefined);
+  }, []);
+  useFontFaces(fonts);
+  useEffect(() => handlers.onPositioning(open), [open]);
+  useEffect(() => setOpen(null), [clip.id]);
+
+  const locked = busy || clip.status === "descartado" || clip.status === "renderizado" || !clip.dressed;
+  const hookCaps = clip.hook_lines.length > 0 ? HOOK_CAPS[clip.style.headline] : undefined;
+  const capCaps = CAPTION_CAPS[clip.style.captions];
+  const hook: HookLook = ts.hook ?? {};
+  const cap: CaptionLook = ts.captions ?? {};
+  const accent = clip.style.accent || "#ff7713";
+  const setHook = (p: LookPatch<HookLook>, commit = true) => handlers.onText({ hook: p }, commit);
+  const setCap = (p: LookPatch<CaptionLook>, commit = true) => handlers.onText({ captions: p }, commit);
+
+  if (!hookCaps && !capCaps) return null;
+  const y = hook.y ?? HOOK_DEFAULTS.y;
+  const capY = cap.y ?? CAPTION_DEFAULT_Y;
+  const pillOn = hook.labelShow !== false && Boolean(clip.hook_label);
+  // Sobreposição legenda × hook (enquanto o hook está na tela).
+  const hookBottom = y + hookHeightPct(clip.hook_lines.length, hook.scale ?? 1, pillOn);
+  const capTop = 100 - (cap.y ?? (hookCaps ? 25 : CAPTION_DEFAULT_Y)) - captionHeightPct(clip.style.captions, cap.scale ?? 1);
+  const capBottomEdge = 100 - (cap.y ?? 25);
+  const overlap = Boolean(hookCaps && capCaps && CAPTION_POS.has(clip.style.captions) && capTop < hookBottom && capBottomEdge > y);
+  const wpl = CAPTION_WPL[clip.style.captions];
+
+  return (
+    <div className="space-y-5 px-4 pb-5">
+      {!clip.dressed && <p className="text-[12px] text-muted">Disponível depois do dress deste corte.</p>}
+      {hookCaps && (
+        <>
+          <TypoBlock title="Hook" caps={hookCaps} look={hook} fonts={fonts} accent={accent} disabled={locked} onChange={setHook} />
+          <PillEditor clip={clip} hook={hook} fonts={fonts} disabled={locked} setHook={setHook} onLabel={handlers.onLabel} />
+          <Collapsible
+            title="Posição do hook"
+            summary={`${Math.round(y)}% · ${hook.align ?? "center"}`}
+            open={open === "hook"}
+            onToggle={() => setOpen(open === "hook" ? null : "hook")}
+          >
+            <Row label="Âncora">
+              <Segmented
+                value={y < 25 ? "topo" : y < 52 ? "centro" : "base"}
+                disabled={locked}
+                onChange={(v) => setHook({ y: v === "topo" ? HOOK_DEFAULTS.y : v === "centro" ? 38 : 58 })}
+                options={[
+                  { id: "topo", label: "Topo" },
+                  { id: "centro", label: "Centro" },
+                  { id: "base", label: "Base" },
+                ]}
+              />
+            </Row>
+            <Slider label="Vertical" value={y} min={SAFE_AREA.topPct} max={66} step={0.5} fmt={(v) => `${Math.round(v)}%`}
+              disabled={locked} onChange={(v) => setHook({ y: v }, false)} onCommit={() => setHook({}, true)} />
+            <Row label="Alinhar">
+              <Segmented value={hook.align ?? "center"} disabled={locked} onChange={(v) => setHook({ align: v === "center" ? null : v })} options={ALIGN_OPTS} />
+            </Row>
+            <Slider label="Largura" value={hook.maxWidth ?? HOOK_DEFAULTS.maxWidth} min={40} max={HOOK_DEFAULTS.maxWidth} step={1}
+              fmt={(v) => `${v}%`} disabled={locked} onChange={(v) => setHook({ maxWidth: v }, false)} onCommit={() => setHook({}, true)} />
+            <Slider label="Tamanho" value={hook.scale ?? 1} min={0.6} max={1.6} step={0.05} fmt={(v) => `${Math.round(v * 100)}%`}
+              disabled={locked} onChange={(v) => setHook({ scale: v }, false)} onCommit={() => setHook({}, true)} />
+            <Slider label="Entra em" value={hook.startSec ?? 0} min={0} max={5} step={0.1} fmt={(v) => `${v.toFixed(1)} s`}
+              disabled={locked} onChange={(v) => setHook({ startSec: v || null }, false)} onCommit={() => setHook({}, true)} />
+            <Slider label="Sai em" value={hook.endSec ?? 4.2} min={1} max={12} step={0.1} fmt={(v) => `${v.toFixed(1)} s`}
+              disabled={locked} onChange={(v) => setHook({ endSec: v }, false)} onCommit={() => setHook({}, true)} />
+            <Row label="Entrada">
+              <Segmented
+                value={hook.anim ?? "subir"}
+                disabled={locked}
+                onChange={(v) => setHook({ anim: v === "subir" ? null : v })}
+                options={[
+                  { id: "subir", label: "Subir" },
+                  { id: "fade", label: "Fade" },
+                  { id: "pop", label: "Pop" },
+                  { id: "nenhuma", label: "Seco" },
+                ]}
+              />
+            </Row>
+            <p className="text-[11px] leading-4 text-muted">A linha em destaque é o círculo ao lado de cada linha do hook, acima.</p>
+            <button
+              disabled={locked}
+              onClick={() => setHook({ y: null, align: null, maxWidth: null, scale: null, startSec: null, endSec: null, anim: null })}
+              className="flex items-center gap-1 text-[12px] text-muted hover:text-fg disabled:opacity-50"
+            >
+              <RotateCcw className="size-3" /> Posição padrão
+            </button>
+          </Collapsible>
+        </>
+      )}
+      {capCaps && (
+        <>
+          <TypoBlock title="Legenda" caps={capCaps} look={cap} fonts={fonts} accent={accent} disabled={locked} onChange={setCap} />
+          {CAPTION_POS.has(clip.style.captions) && (
+            <Collapsible
+              title="Posição da legenda"
+              summary={`${Math.round(capY)}% da base · ${cap.align ?? "center"}`}
+              open={open === "captions"}
+              onToggle={() => setOpen(open === "captions" ? null : "captions")}
+            >
+              <Row label="Âncora">
+                <Segmented
+                  value={capY < 30 ? "base" : capY < 52 ? "centro" : "topo"}
+                  disabled={locked}
+                  onChange={(v) => setCap({ y: v === "base" ? null : v === "centro" ? 42 : 66 })}
+                  options={[
+                    { id: "topo", label: "Topo" },
+                    { id: "centro", label: "Centro" },
+                    { id: "base", label: "Base" },
+                  ]}
+                />
+              </Row>
+              <Slider label="Altura" value={capY} min={SAFE_AREA.bottomPct - 8} max={80} step={0.5} fmt={(v) => `${Math.round(v)}%`}
+                disabled={locked} onChange={(v) => setCap({ y: v }, false)} onCommit={() => setCap({}, true)} />
+              <Row label="Alinhar">
+                <Segmented value={cap.align ?? "center"} disabled={locked} onChange={(v) => setCap({ align: v === "center" ? null : v })} options={ALIGN_OPTS} />
+              </Row>
+              <Slider label="Largura" value={cap.maxWidth ?? 86} min={40} max={86} step={1} fmt={(v) => `${v}%`}
+                disabled={locked} onChange={(v) => setCap({ maxWidth: v }, false)} onCommit={() => setCap({}, true)} />
+              <Slider label="Tamanho" value={cap.scale ?? 1} min={0.6} max={1.6} step={0.05} fmt={(v) => `${Math.round(v * 100)}%`}
+                disabled={locked} onChange={(v) => setCap({ scale: v }, false)} onCommit={() => setCap({}, true)} />
+              {wpl && (
+                <Slider label="Palavras" value={cap.wordsPerLine ?? wpl} min={1} max={6} step={1} fmt={(v) => `${v}/tela`}
+                  disabled={locked} onChange={(v) => setCap({ wordsPerLine: v === wpl ? null : v }, false)} onCommit={() => setCap({}, true)} />
+              )}
+              <button
+                disabled={locked}
+                onClick={() => setCap({ y: null, align: null, maxWidth: null, scale: null, wordsPerLine: null })}
+                className="flex items-center gap-1 text-[12px] text-muted hover:text-fg disabled:opacity-50"
+              >
+                <RotateCcw className="size-3" /> Posição padrão
+              </button>
+            </Collapsible>
+          )}
+          {overlap && (
+            <p className="rounded-[6px] border border-accent/40 bg-accent/10 px-3 py-2 text-[12px] text-fg">
+              A legenda encosta no hook enquanto ele está na tela. Suba o hook, desça a legenda ou reduza o tamanho.
+            </p>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

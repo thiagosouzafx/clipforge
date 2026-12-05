@@ -1,0 +1,97 @@
+"""Fluxo guiado pelo `next`: briefing → A/autores → B → C → criativo, com prompts prontos e sem JSON à mão."""
+
+import json
+from pathlib import Path
+
+from clipforge import curate, next as nxt
+
+WORDS = ("hoje eu quero falar sobre esperança porque muita gente desistiu cedo demais e esqueceu que "
+         "o machado emprestado volta a flutuar quando a gente obedece").split()
+
+
+def make_job(root: Path) -> Path:
+    job = root / "job"
+    job.mkdir()
+    segs, t = [], 0.0
+    for sid in range(60):
+        words = []
+        for w in WORDS:
+            words.append({"word": f" {w}", "start": round(t, 2), "end": round(t + 0.3, 2)})
+            t += 0.35
+        segs.append({"id": sid, "start": words[0]["start"], "end": words[-1]["end"],
+                     "text": " ".join(WORDS) + ".", "words": words})
+        t += 0.6
+    (job / "transcript.json").write_text(json.dumps({"language": "pt", "segments": segs}), encoding="utf-8")
+    (job / "source.json").write_text(json.dumps({"inspection": {
+        "source_path": "fonte.mp4", "duration_seconds": t + 1, "sha256": "0" * 64,
+        "video_streams": [{"width": 1920, "height": 1080, "fps": 30}]}}), encoding="utf-8")
+    (job / "map.md").write_text("# Mapa\n", encoding="utf-8")
+    return job
+
+
+def test_next_walks_curation_with_ready_prompts(tmp_path):
+    job = make_job(tmp_path)
+    out = nxt.instructions(nxt.detect(job), job)
+    assert out["step"] == "briefing" and "curate briefing" in out["then"]
+    b = {"objetivo": "reels", "publico": "igreja", "quantidade": None, "duracao": {"modo": "natural"},
+         "edicao": "natural", "modelo_hook": "minimal", "rotulo": "PR. TESTE"}
+    assert curate.briefing(job, b)["ok"]
+
+    out = nxt.instructions(nxt.detect(job), job)
+    assert out["step"] == "A + autores" and len(out["subagents"]) == 4
+    prompt_a = Path(out["subagents"][0]["prompt"]).read_text(encoding="utf-8")
+    assert "${" not in prompt_a and "evidence window --transcript" in prompt_a and "reels" in prompt_a
+    cur = Path(out["subagents"][0]["salvar_resposta_em"]).parent
+    (cur / "A.json").write_text('Segue:\n```json\n[{"title": "Esperança que volta", "start": 10.0, "end": 60.0, '
+                                '"central_idea": "esperança"}]\n```', encoding="utf-8")
+    (cur / "autor-narrador.json").write_text('[{"title": "O machado flutua", "start": 100.0, "end": 150.0, '
+                                             '"central_idea": "obediência"}]', encoding="utf-8")
+    res = curate.init(job, curate.load_candidates([cur / "A.json", cur / "autor-narrador.json"]), snap=False)
+    assert res["ok"], res
+    a_id, n_id = res["created"]
+    plan = json.loads((job / "edit-plan.json").read_text(encoding="utf-8"))
+    assert plan["clips"][1]["highlight"]["voice"] == "narrador"
+    assert plan["clips"][0]["reviews"][0]["reviewer_id"] != plan["clips"][1]["reviews"][0]["reviewer_id"]
+
+    out = nxt.instructions(nxt.detect(job), job)
+    assert out["step"] == "revisão B" and out["clips"] == [a_id, n_id]
+    pack = json.loads((cur / "pacote-B.json").read_text(encoding="utf-8"))
+    assert [c["id"] for c in pack["candidates"]] == [a_id, n_id] and "title" not in pack["candidates"][0]
+    curate.review(job, "B", "b1", [{"id": a_id, "status": "passa", "note": "ok"},
+                                   {"id": n_id, "status": "revisar", "note": "falta o desfecho"}])
+    out = nxt.instructions(nxt.detect(job), job)
+    assert out["step"] == "revisão B" and out["clips"] == [n_id]
+    assert "falta o desfecho" in Path(out["subagents"][0]["prompt"]).read_text(encoding="utf-8")
+    curate.review(job, "B", "b1", [{"id": n_id, "status": "passa", "note": "ok"}])
+    out = nxt.instructions(nxt.detect(job), job)
+    assert out["step"] == "revisão C" and out["clips"] == [a_id, n_id]
+    curate.review(job, "C", "c1", [{"id": a_id, "status": "passa", "note": "ok"},
+                                   {"id": n_id, "status": "passa", "note": "ok"}])
+
+    out = nxt.instructions(nxt.detect(job), job)
+    assert out["step"] == "criativo"
+    text = Path(out["subagents"][0]["prompt"]).read_text(encoding="utf-8")
+    assert "recusada" not in text and "estilo obrigatório" in text and "edit_style" in text
+    copy = ["Tem dias em que parece que tudo o que você construiu escorregou das mãos e afundou num rio fundo, "
+            "longe de qualquer chance de voltar.",
+            "Obedecer mesmo sem entender pode ser o gesto que faz o que parecia perdido subir de novo à "
+            "superfície. Assista ao episodio completo no Youtube (link na bio)"]
+    items = [{"id": a_id, "hook_lines": ["A ESPERANÇA", "VOLTA"], "accent_line": 1, "cover_at": 1.0,
+              "emphasis": [{"word": "esperança", "near": 12}, {"word": "desistiu", "near": 13}],
+              "social_copy": copy},
+             {"id": n_id, "hook_lines": ["O MACHADO", "FLUTUA"], "accent_line": 1, "cover_at": 1.0,
+              "emphasis": [{"word": "machado", "near": 105}],
+              "social_copy": copy}]
+    res = curate.creative(job, items)
+    assert not res["ok"]
+    out = nxt.instructions(nxt.detect(job), job)
+    assert out["step"] == "criativo" and out["clips"] == [n_id]
+    text = Path(out["subagents"][0]["prompt"]).read_text(encoding="utf-8")
+    assert "recusada" in text and "2 a 5 ênfases" in text and "editStyle" in text
+    items[1]["emphasis"].append({"word": "flutuar", "near": 110})
+    items[1]["edit_style"] = {"style": "virada", "cues": [{"start": 2.0, "end": 3.5, "text": "VOLTA A FLUTUAR"}]}
+    res = curate.creative(job, items[1:])
+    assert res["ok"], res
+    assert nxt.detect(job)["phase"] == "dress"
+    plan = json.loads((job / "edit-plan.json").read_text(encoding="utf-8"))
+    assert plan["clips"][0]["presentation"]["openingHook"]["label"] == "PR. TESTE"

@@ -1,0 +1,24 @@
+# Instalação e atualização
+
+## Instalar numa máquina nova (o harness pode fazer sozinho)
+1. Pré-requisitos: Git, Python 3.11+, Node 18+, ffmpeg.
+   - Windows: `winget install Git.Git Python.Python.3.12 OpenJS.NodeJS.LTS Gyan.FFmpeg` (depois abra um terminal novo)
+   - macOS: `brew install git python@3.12 node ffmpeg`
+   - Linux: `sudo apt install git python3.12 python3.12-venv nodejs npm ffmpeg`
+2. `git clone <URL do repositório> <pasta SEM espaços, ex.: C:/clipforge ou ~/clipforge>`
+3. `cd <pasta>` e `python install.py` (no macOS/Linux: `python3 install.py`). Leva 5 a 20 min na 1ª vez
+   (pacotes, Chromium do Remotion, modelos). Pode rodar de novo sem medo: ele pula o que já está pronto.
+4. Copie a fonte comercial (não vem no git): `Widescreen-Ex-SemiBold.ttf` para `public/fonts/` e
+   `Widescreen-Ex-Black.ttf` para `public/fonts/ivpcast/`.
+5. `CF doctor` deve terminar com "Tudo pronto." Reinicie o harness para ele carregar a skill.
+
+Opções: `--jobs-dir D:/clipforge-jobs` (onde os jobs ficam), `--skip-models` (sem internet), `--skill-only`.
+
+## Atualizar
+`python install.py --update` (git pull + reinstala o que mudou + recopia a skill).
+
+## Onde a skill é instalada
+- Claude Code: `~/.claude/skills/clipforge/` e o subagente `~/.claude/agents/clipforge-curator.md`.
+- Codex: `~/.codex/skills/clipforge/` (se `~/.codex` existir).
+- Antigravity: `~/.gemini/config/skills/clipforge/` (se `~/.gemini` existir).
+- Outro harness: aponte para `skill/clipforge/SKILL.md` do repositório e troque o marcador CLIPFORGE (entre chaves duplas) pelo caminho do launcher `clipforge.cmd` (Windows) ou `clipforge.sh`.

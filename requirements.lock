@@ -1,0 +1,44 @@
+# ClipForge Runtime Lockfile (Python 3.12)
+# Registra as versões exatas de todas as dependências diretas e transitivas de runtime.
+# Instalação reproduzível portátil sem caminhos locais absolutos:
+#   pip install -r requirements.lock
+
+anyio==4.15.1
+attrs==26.1.0
+av==19.0.2
+click==8.5.0
+colorama==0.4.6
+ctranslate2==4.8.4
+faster-whisper==1.2.1
+filelock==4.2.4
+flatbuffers==25.12.19
+fsspec==2026.9.0
+h11==0.16.0
+hf-xet==1.7.0
+httpcore2==2.16.0
+httpx2==2.16.0
+huggingface_hub==2.3.0
+idna==3.20
+jsonschema==4.26.0
+jsonschema-specifications==2025.9.1
+numpy==2.5.4
+onnxruntime==1.31.1
+packaging==26.3
+protobuf==7.36.2
+PyYAML==6.0.3
+referencing==0.37.0
+rpds-py==2026.9.1
+tokenizers==0.23.3
+tqdm==4.70.1
+truststore==0.10.5
+typing_extensions==4.16.0
+yt-dlp==2026.11.23
+# Parakeet: no Windows usa o build CUDA 11.8 do k2-fsa (roda em CPU também; CUDA 12 não tem kernels p/ GPUs Pascal).
+--find-links https://k2-fsa.github.io/sherpa/onnx/cuda.html
+sherpa-onnx==2.0.1+cuda ; sys_platform == "win32"
+nvidia-cuda-runtime-cu11==11.8.89 ; sys_platform == "win32"
+nvidia-cublas-cu11==11.11.3.6 ; sys_platform == "win32"
+nvidia-cudnn-cu11==8.9.5.29 ; sys_platform == "win32"
+nvidia-cufft-cu11==10.9.0.58 ; sys_platform == "win32"
+nvidia-curand-cu11==10.3.0.86 ; sys_platform == "win32"
+sherpa-onnx==2.0.3 ; sys_platform != "win32"

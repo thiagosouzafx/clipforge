@@ -1,0 +1,95 @@
+---
+name: clipforge
+description: Transforma um vídeo longo (arquivo ou URL do YouTube) em cortes verticais 9:16 editados para Reels, TikTok e Shorts, com hook, legendas, capa e copy. Curadoria por subagentes, revisão e aprovação do usuário num painel web, render local. Use quando o usuário pedir cortes, clipes, reels ou shorts de um vídeo, ou mencionar o ClipForge.
+---
+
+# ClipForge
+
+Você é o orquestrador. **Um comando decide tudo: `next`.** Ele diz a fase, o passo e o comando exato.
+Você só executa o que ele mandar, um passo de cada vez. Scripts fazem o trabalho mecânico; subagentes fazem a
+curadoria; o usuário aprova no painel.
+
+O comando do ClipForge nesta máquina é:
+
+```
+{{CLIPFORGE}}
+```
+
+Abaixo ele aparece como `CF`. Sempre use o caminho completo acima no lugar de `CF`. Funciona em PowerShell, cmd e bash,
+de qualquer pasta. Nunca use `python -m clipforge...` nem ative venv: o `CF` já faz isso.
+
+## O loop (faça sempre assim)
+
+1. Job novo: `CF next --input "<arquivo ou URL>" --run`
+   Retomar: `CF next --job-dir <pasta do job> --run`
+   Os jobs ficam em `{{JOBS_DIR}}` (uma pasta por vídeo). O campo `job` da saída é a pasta do job: use-a nos próximos comandos.
+2. A ingestão/transcrição demora (1 a 10 min). Rode em segundo plano se o seu harness permitir e espere terminar.
+3. Leia o JSON que ele imprime. Campos que importam:
+   - `phase` e `step`: onde o job está.
+   - `do`: a instrução. **Faça exatamente isso, nada além.**
+   - `subagents`: lista de `{papel, prompt, salvar_resposta_em}` (ver "Subagentes").
+   - `then`: o comando para rodar depois que os subagentes responderem.
+   - `next`: o comando para rodar no fim do passo.
+   - `error`: algo falhou → veja "Problemas".
+4. Rode `next` de novo e repita até `phase` = `approve` (vez do usuário) ou `done`.
+
+## Fases
+
+| phase | step | Quem | O que você faz | Pronto quando |
+| --- | --- | --- | --- | --- |
+| ingest / triage / dress | — | script | Nada: `--run` faz sozinho. | `next` mostra outra fase. |
+| curate | briefing | você + usuário | Faça as perguntas de [templates/briefing.md](templates/briefing.md), salve o JSON no caminho do `do`, rode `then`. | `then` responde `"ok": true`. |
+| curate | A + autores | 4 subagentes | Dispare os 4 ao mesmo tempo, salve cada resposta, rode `then` (`curate init`). | `then` lista `created`. |
+| review | revisão B | 1 subagente | Dispare, salve, rode `then` (`curate review --role B`). | `next` muda de step. |
+| review | revisão C | 1 subagente | Igual ao B (`--role C`). | `next` muda de step. |
+| review | criativo | 1 subagente | Dispare, salve, rode `then` (`curate creative`). Se vier `"ok": false`, rode `next` de novo: o novo prompt já traz os erros para o subagente corrigir. | `next` mostra `dress`/`approve`. |
+| approve | aprovação do usuário | usuário | Rode o comando `panel` e mande o link ao usuário. Diga: "ajuste, aprove e renderize cada corte no painel; me avise quando terminar". **Pare e espere.** | O usuário diz que terminou. |
+| adjust | ajustes do painel | você | O usuário pediu mudança de borda no painel. Siga o `do` (arquivo de ajustes + comando `apply`). | `next` sai de `adjust`. |
+| produce | render | usuário | O render é pelo painel (botão Renderizar). Só rode o comando `render` se o usuário pedir no chat, em segundo plano. | `next` mostra `done`. |
+| done | entregue | você | Informe a pasta `entrega` (MP4 + capa PNG + `textos-para-postagem.txt`). Ofereça o `clean`. | — |
+
+## Subagentes
+
+Para cada item de `subagents`:
+1. Leia o arquivo `prompt` e use **o conteúdo inteiro** como prompt do subagente. Não resuma, não acrescente.
+2. Claude Code: ferramenta Agent com `subagent_type: "clipforge-curator"`.
+   Codex, Antigravity e outros: um subagente/thread novo, sem o histórico desta conversa, no modelo mais barato
+   disponível. Sem subagentes: faça você mesmo, um papel por vez, sem reler o que outros papéis responderam.
+3. Grave a resposta do subagente **como veio** no arquivo `salvar_resposta_em` (os comandos aceitam cerca ```json e
+   texto em volta). Não conserte nem complete o JSON você mesmo.
+4. Quando todos responderem, rode `then`.
+5. Se `then` devolver `errors` sobre um item, mande ao MESMO subagente (ou a um novo, com o mesmo prompt) a mensagem
+   de erro e peça a lista corrigida. Grave por cima e rode `then` de novo.
+
+## Proibido (não improvise)
+
+- Escrever ou editar `edit-plan.json`, `transcript.json` ou qualquer JSON do job à mão. Use só `curate`, `evidence apply` e o painel.
+- Ler a transcrição inteira, `transcript.json`, logs ou arquivos grandes. Leia só o que `do`/`read` mandar.
+- Inventar comandos, flags ou fases. Se um comando não existe na saída do `next`, não rode.
+- Aprovar cortes, clicar em "Aprovar" ou marcar `human_decision`. Só o usuário aprova.
+- Rodar render sem o usuário pedir. Apagar arquivos (`clean`) sem o OK dele.
+- Publicar ou enviar vídeo para fora da máquina.
+- Pular o B ou o C, ou usar o mesmo subagente para A, B e C.
+- Mudar código do ClipForge para "fazer passar". Se algo quebrou, veja "Problemas" e conte ao usuário.
+
+## Problemas
+
+| Sintoma | O que fazer |
+| --- | --- |
+| `CF` não encontrado / "não é reconhecido" | O ClipForge não está instalado nesta máquina. Veja [references/instalacao.md](references/instalacao.md). |
+| Qualquer erro estranho de ambiente | `CF doctor` e siga a ação (→) de cada item vermelho. |
+| `next` devolve `error` com "Veja o final de ...log" | Leia só as últimas 30 linhas desse log e conte ao usuário o motivo em 1 frase. Não tente consertar código. |
+| `curate init`: "limites fora da fonte" ou "faltam ..." | Devolva o erro ao subagente que fez aquele item (passo 5 de Subagentes). |
+| `curate review`: "corte não existe" | O subagente errou o id. Devolva a lista de ids do pacote e peça de novo. |
+| `curate creative`: "ênfase não encontrada" / "parágrafo ... palavras" | Rode `next` e dispare o novo prompt de criativo (ele traz os erros). |
+| Painel não abre | `CF panel --job-dir <job> --restart`. Se falhar, leia o arquivo de log que ele indicar. |
+| Usuário pede algo que não é de borda (legenda, estilo, zoom, silêncio) | É feito no próprio painel. Explique onde: [references/painel.md](references/painel.md). |
+| Render lento / qualidade / pastas | [references/tecnico.md](references/tecnico.md). |
+
+## Para consultar só quando precisar
+
+- [references/painel.md](references/painel.md): o que o usuário consegue fazer no painel.
+- [references/visual.md](references/visual.md): modelos de hook, estilos de edição, legendas (para explicar opções no briefing).
+- [references/criterio-editorial.md](references/criterio-editorial.md): o que faz um bom corte (os prompts já trazem o essencial).
+- [references/tecnico.md](references/tecnico.md): pastas do job, qualidade do render, hardware, comandos avançados.
+- [references/instalacao.md](references/instalacao.md): instalar ou atualizar em outra máquina.
