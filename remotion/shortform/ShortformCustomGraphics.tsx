@@ -231,6 +231,61 @@ export const HookIntro: React.FC<{
   );
 };
 
+/** Área 3:4 centrada no quadro 9:16 (grade do perfil do Instagram e de outras redes): 1080×1440, de 12,5% a 87,5%. */
+export const COVER_SAFE = { topPct: 12.5, bottomPct: 12.5 };
+
+/**
+ * Capa: o hook diagramado sobre o quadro limpo. Texto na metade de baixo da área 3:4 (o rosto fica em cima),
+ * degradê para leitura e tamanho do texto ajustado à linha mais longa, para nada sair da área 3:4.
+ */
+export const CoverOverlay: React.FC<{
+  editData: { hook?: { text?: string; lines?: string[]; label?: string; style?: string; accentLine?: number } };
+  accent: string;
+  look?: HookLook;
+  fallbackTitle?: string;
+}> = ({ editData, accent, look, fallbackTitle }) => {
+  const hook = editData.hook || {};
+  const authored = (hook.lines || []).map((l) => String(l).trim()).filter(Boolean);
+  const lines = authored.length ? authored : balanceTwoLines(hook.text || fallbackTitle || "", 62, 880).filter(Boolean);
+  const longest = Math.max(1, ...lines.map((l) => l.length));
+  const scale = Math.max(0.9, Math.min(1.4, (1.4 * 16) / longest));
+  const coverLook: HookLook = {
+    ...(look || {}),
+    anim: "nenhuma",
+    startSec: 0,
+    endSec: 1e6,
+    y: 57,
+    scale,
+    maxWidth: 86,
+    align: look?.align ?? "center",
+  };
+  const style = !hook.style || hook.style === "none" ? "outline" : hook.style;
+  return (
+    <>
+      <AbsoluteFill
+        style={{
+          background:
+            "linear-gradient(180deg, rgba(6,8,15,0) 42%, rgba(6,8,15,0.5) 60%, rgba(6,8,15,0.82) 84%, rgba(6,8,15,0.9) 100%)",
+          pointerEvents: "none",
+          zIndex: 30,
+        }}
+      />
+      {lines.length > 0 && (
+        <HookIntro
+          text={lines.join(" ")}
+          label={hook.label}
+          styleMode={style}
+          accent={accent}
+          endSec={1e6}
+          lines={lines}
+          accentLine={hook.accentLine}
+          look={coverLook}
+        />
+      )}
+    </>
+  );
+};
+
 const isVideoSrc = (src: string) => /\.(mp4|mov|webm|mkv)(\?.*)?$/i.test(src || "");
 
 const InsertCard: React.FC<{ src: string; totalFrames: number }> = ({ src, totalFrames }) => {

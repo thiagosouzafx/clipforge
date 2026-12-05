@@ -12,6 +12,11 @@ escrever o `ajustes.json` da fase `adjust`.
 5. **Fidelidade**: título, hook e copy não prometem mais do que a fala entrega. Negação, número e ressalva intactos.
 6. **Culto/pregação**: preserve a aplicação da passagem, não só a leitura.
 
+## O tema não é critério
+Avalie a estrutura, nunca o assunto. Tema delicado, polêmico, político ou opinião forte não é motivo para
+deixar de propor, rejeitar ou suavizar um corte. Quem decide o que publica é o usuário; rejeitados continuam
+visíveis no painel para ele decidir.
+
 ## Antes de descartar, tente salvar
 Recuar o início para pegar a premissa, estender o fim até fechar a ideia, ou juntar dois candidatos vizinhos
 quando um só fecha no outro. Falta de contexto na janela inicial pede outra janela, não descarte direto.

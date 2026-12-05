@@ -182,9 +182,15 @@ def build_shortform_edit_data(
     curve = zcfg.get("curve") or "suave"
     inten = zcfg.get("intensity")
 
+    effect = zcfg.get("effect") or ("fixo" if curve == "seco" else "pulso")
+
     def _look(item: dict[str, Any], scale: float) -> dict[str, Any]:
         a = item.get("anchor") or anchor
-        out = {"scale": round(scale, 4), "anchor": a, "curve": curve}
+        out = {"scale": round(scale, 4), "anchor": a, "curve": curve, "effect": item.get("effect") or effect}
+        for k in ("inMs", "easing"):
+            v = item.get(k, zcfg.get(k))
+            if v is not None:
+                out[k] = v
         if a == "free":
             out["x"] = float(item.get("x", zcfg.get("x", 50)))
             out["y"] = float(item.get("y", zcfg.get("y", 40)))

@@ -15,6 +15,7 @@ from .jobpaths import delivery, dir_size, work
 from .clip_editor import history_counts, is_dressed, load_meta, zoom_of
 from .joins import joins_of
 from .nle_session import style_from_presentation
+from .gatekeeper import editorial_digest
 from .runtime import operation_lock, read_json, write_json
 
 ADJUST_FILE = "ajustes-pedidos.json"
@@ -80,7 +81,8 @@ def _voice(clip: dict[str, Any], proposals: dict[str, Any]) -> str | None:
 
 def consolidated_status(clip: dict[str, Any], pending: dict[str, list], edited: bool = False) -> str:
     if clip.get("status") == "withdrawn":
-        return "descartado"
+        # Rejeitado pela curadoria (B/C) fica visível e assistível: quem decide se vai é o usuário.
+        return "rejeitado" if clip.get("curation_status") == "rejected" else "descartado"
     if clip.get("render_status") == "passed":
         return "renderizado"
     if clip.get("human_decision") == "approved":
@@ -155,9 +157,9 @@ def build_batch(service: Any, renderer: "BatchRenderer | None" = None) -> dict[s
             },
         })
 
-    active = [c for c in clips_out if c["status"] != "descartado"]
+    active = [c for c in clips_out if c["status"] not in ("descartado", "rejeitado")]
     counts = {k: sum(c["status"] == k for c in clips_out)
-              for k in ("pendente", "editado", "aprovado", "ajuste_pedido", "descartado", "renderizado")}
+              for k in ("pendente", "editado", "aprovado", "ajuste_pedido", "descartado", "rejeitado", "renderizado")}
     return {
         "project_id": plan.get("project_id"),
         "job": job.name,
@@ -202,6 +204,15 @@ def discard_clip(service: Any, clip_id: str, *, undo: bool = False) -> dict[str,
             raise ValueError(f"Corte '{clip_id}' ausente.")
         if undo:
             clip.pop("status", None)
+            if clip.get("curation_status") == "rejected":
+                # O usuário trouxe de volta um corte que a curadoria rejeitou: a decisão editorial é dele.
+                # Volta para a revisão só para o criativo (hook, ênfases, capa, copy); B/C não votam de novo.
+                clip["curation_status"] = "in_review"
+                clip["human_editorial_approval"] = {
+                    "version": int(clip.get("editorial_version", clip.get("version", 1))),
+                    "editorial_sha256": editorial_digest(plan, clip),
+                    "notes": "Trazido de volta pelo usuário no painel (a curadoria tinha rejeitado).",
+                }
         else:
             clip["status"] = "withdrawn"
         write_json(service.plan_path, plan)

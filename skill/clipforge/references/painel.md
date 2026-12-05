@@ -4,8 +4,8 @@ Abre com `CF panel --job-dir <job>` (segundo plano; imprime o link, normalmente 
 É ali que o usuário decide. Você só manda o link e explica, se ele perguntar.
 
 ## Tela
-- **Lista do lote** (esquerda): todos os cortes com status (pendente, aprovado, ajuste pedido, renderizado),
-  duração e se é destaque. Botão **Renderizar aprovados** e **Limpar arquivos de trabalho (X GB)**.
+- **Lista do lote** (esquerda): todos os cortes com status (pendente, aprovado, ajuste pedido, renderizado,
+  rejeitado pela curadoria), duração e se é destaque. Rejeitados continuam assistíveis: o usuário decide. Botão **Renderizar aprovados** e **Limpar arquivos de trabalho (X GB)**.
 - **Prévia 9:16** (centro): o vídeo como vai ser publicado, com hook, legenda, zoom e estilo.
 - **Inspector** (direita): hook na tela, legenda, texto, zoom, capa, estilo, pareceres A/B/C, histórico do corte.
 - **Timeline** (baixo): bordas, trechos e pausas removidas.
@@ -17,13 +17,15 @@ Abre com `CF panel --job-dir <job>` (segundo plano; imprime o link, normalmente 
 | Tirar pausas/silêncios | Filtro "Pausa mínima removida" e "Trecho mínimo entre cortes"; as alças de cada pausa ajustam (Shift: sem encaixe). |
 | Remover um trecho do meio | Selecionar o trecho e Del (ou Alt+clique). |
 | J-cut / L-cut nas emendas | Controle "Duração do J/L-cut" (som entra antes ou sai depois da imagem). |
-| Ênfase com zoom (punch-in) | Selecionar o trecho e tecla **Z**; clique no vídeo define a âncora do zoom. |
+| Ênfase na legenda em várias palavras | Na transcrição: Shift+clique seleciona um trecho, Ctrl+clique soma palavras soltas; tecla **E** (ou botão Ênfase) aplica em todas. |
+| Ênfase com zoom (punch-in) | Selecionar palavras na transcrição (ou o trecho na timeline) e tecla **Z**; cada bloco selecionado vira um zoom. Clique no vídeo define a âncora. |
+| Efeito do zoom de ênfase | Inspector → Zoom → **Efeito**: Pulso (entra e sai animado), Fixo (sem animação), Entrada (só a entrada animada, com duração e curva), Empurrão (aproximação lenta pelo trecho todo), Impacto (punch rápido com tremor curto). |
 | Editar hook, legenda, cores, posições | Inspector → Hook / Legenda / Texto. **Salvar como padrão do projeto** grava no preset do canal. |
-| Escolher a capa | Inspector → Capa. |
+| Escolher a capa | Inspector → Capa: **Usar este frame** e **Ver capa** (mostra a capa desenhada: frame sem legenda + hook diagramado, com a área 3:4 da grade do perfil em tracejado). |
 | Desfazer / refazer | Ctrl+Z / Ctrl+Y (ou botão Desfazer). |
 | Pedir mudança à IA | **Pedir ajuste à IA** (tecla N): vira a fase `adjust` no `next`. |
 | Aprovar | **Aprovar e próximo** (tecla A). |
-| Descartar / restaurar corte | **Descartar** (tecla X). |
+| Descartar / restaurar corte | **Descartar** (tecla X). Num corte rejeitado pela curadoria, **Restaurar** traz de volta; depois o `next` pede só o criativo dele. |
 | Renderizar | **Renderizar aprovados**: barra de progresso, tempo restante, miniatura, **Cancelar**, links dos MP4 e **Abrir pasta de entrega**. |
 | Liberar espaço | **Limpar arquivos de trabalho** (confirmação; não roda durante render). |
 

@@ -1,3 +1,4 @@
+import { isOut } from "../lib";
 import { AlignCenter, AlignLeft, AlignRight, ChevronDown, RotateCcw } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { CaptionLook, Clip, FontInfo, HookLook, LookPatch, TextLook, TextStyle, TextStylePatch } from "../api";
@@ -501,7 +502,7 @@ export function TextPanel({
   useEffect(() => handlers.onPositioning(open), [open]);
   useEffect(() => setOpen(null), [clip.id]);
 
-  const locked = busy || clip.status === "descartado" || clip.status === "renderizado" || !clip.dressed;
+  const locked = busy || isOut(clip.status) || clip.status === "renderizado" || !clip.dressed;
   const hookCaps = clip.hook_lines.length > 0 ? HOOK_CAPS[clip.style.headline] : undefined;
   const capCaps = CAPTION_CAPS[clip.style.captions];
   const hook: HookLook = ts.hook ?? {};

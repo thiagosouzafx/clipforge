@@ -11,7 +11,7 @@ import {
   useVideoConfig,
 } from "remotion";
 import { useCaptionFonts } from "../captions/fonts";
-import { BehindWordsOverlay, CutFlashes, HookIntro, InsertsOverlay, SplitFrameOverlay } from "./ShortformCustomGraphics";
+import { BehindWordsOverlay, CoverOverlay, CutFlashes, HookIntro, InsertsOverlay, SplitFrameOverlay } from "./ShortformCustomGraphics";
 import { ShortformScatterCaptions } from "./ShortformScatterCaptions";
 import { ShortformSimpleCaptions } from "./ShortformSimpleCaptions";
 import { ShortformStackedCaptions } from "./ShortformStackedCaptions";
@@ -138,6 +138,56 @@ function activeZoom(tSec: number, editData: ShortformEditData): ZoomCut | null {
   return null;
 }
 
+const EMPH_EASING = {
+  suave: Easing.out(Easing.cubic),
+  linear: Easing.linear,
+  forte: Easing.out(Easing.exp),
+  elastico: Easing.out(Easing.back(1.7)),
+} as const;
+const CLAMP = { extrapolateLeft: "clamp", extrapolateRight: "clamp" } as const;
+const IMPACT_SEC = 0.12;
+const SHAKE_SEC = 0.28;
+
+/** Fator de zoom de uma ênfase neste instante, conforme o efeito escolhido no painel. */
+export function emphasisScale(tSec: number, zc: ZoomCut, fps: number): number {
+  const target = zc.scale || 1.1;
+  const t = tSec - zc.start;
+  const left = zc.end - tSec;
+  const seco = zc.curve === "seco";
+  const frameSec = 1 / fps;
+  const inSec = Math.max(frameSec, (zc.inMs ?? (seco ? 0 : 250)) / 1000);
+  const easing = EMPH_EASING[zc.easing || "suave"] ?? EMPH_EASING.suave;
+  switch (zc.effect || "pulso") {
+    case "fixo":
+      return target;
+    case "entrada":
+      return interpolate(t, [0, inSec], [1, target], { ...CLAMP, easing });
+    case "empurrao":
+      // Aproximação lenta pelo trecho inteiro (a intensidade é o ponto final).
+      return interpolate(t, [0, Math.max(inSec, zc.end - zc.start)], [1, target], { ...CLAMP, easing: Easing.inOut(Easing.sin) });
+    case "impacto": {
+      const over = 1 + (target - 1) * 1.35;
+      if (t < IMPACT_SEC) return interpolate(t, [0, Math.min(IMPACT_SEC, Math.max(frameSec, inSec))], [1, over], { ...CLAMP, easing: Easing.out(Easing.cubic) });
+      return interpolate(t, [IMPACT_SEC, IMPACT_SEC + 0.2], [over, target], { ...CLAMP, easing: Easing.out(Easing.cubic) });
+    }
+    default: {
+      const zIn = interpolate(t, [0, seco ? frameSec : inSec], [1, target], { ...CLAMP, easing });
+      const zOut = interpolate(left, [0, seco ? frameSec : 0.22], [1, target], CLAMP);
+      return Math.min(zIn, zOut);
+    }
+  }
+}
+
+/** Tremor curto do efeito "impacto" (px no quadro 1080×1920). */
+function emphasisShake(tSec: number, editData: ShortformEditData): { x: number; y: number } {
+  const zc = activeZoom(tSec, editData);
+  if (!zc || zc.effect !== "impacto") return { x: 0, y: 0 };
+  const t = tSec - zc.start;
+  if (t < 0 || t > SHAKE_SEC) return { x: 0, y: 0 };
+  const amp = 9 * (1 - t / SHAKE_SEC);
+  return { x: Math.sin(t * 95) * amp, y: Math.cos(t * 71) * amp * 0.6 };
+}
+
 function computeDynamicScale(frame: number, fps: number, durationInFrames: number, editData: ShortformEditData): number {
   const elems = editData.elements || editData.style?.elements || {};
   const tSec = frame / fps;
@@ -152,21 +202,7 @@ function computeDynamicScale(frame: number, fps: number, durationInFrames: numbe
 
   // A lista já vem filtrada pelo modo (off / todas as emendas / só trechos marcados) no edit-data.
   const zc = activeZoom(tSec, editData);
-  if (zc) {
-    const seco = zc.curve === "seco";
-    const rampIn = seco ? 1 / fps : 0.25;
-    const rampOut = seco ? 1 / fps : 0.22;
-    const zIn = interpolate(tSec - zc.start, [0, rampIn], [1, zc.scale || 1.1], {
-      extrapolateLeft: "clamp",
-      extrapolateRight: "clamp",
-      easing: Easing.out(Easing.cubic),
-    });
-    const zOut = interpolate(zc.end - tSec, [0, rampOut], [1, zc.scale || 1.1], {
-      extrapolateLeft: "clamp",
-      extrapolateRight: "clamp",
-    });
-    scale *= Math.min(zIn, zOut);
-  }
+  if (zc) scale *= emphasisScale(tSec, zc, fps);
   void elems;
   return scale;
 }
@@ -241,6 +277,9 @@ export const ShortformComposition: React.FC<ShortformProps> = (props) => {
   }
 
   const dynScale = computeDynamicScale(frame, fps, durationInFrames, editData);
+  const shake = emphasisShake(clipSec, editData);
+  const zoomTransform = `translate(${shake.x.toFixed(1)}px, ${shake.y.toFixed(1)}px) scale(${dynScale.toFixed(4)})`;
+  const cover = Boolean(props.coverMode);
   const videoWidth169 = 1920 * (16 / 9);
   const scale169 = 1920 / 1080;
   const rawLeft = 540 - camX * scale169;
@@ -296,7 +335,7 @@ export const ShortformComposition: React.FC<ShortformProps> = (props) => {
     <AbsoluteFill style={{ backgroundColor: "#06080F", overflow: "hidden", opacity: fontsReady && lookFontsReady ? 1 : 0.99 }}>
       <AbsoluteFill
         style={{
-          transform: `scale(${dynScale.toFixed(4)})`,
+          transform: zoomTransform,
           transformOrigin: zoomOrigin,
           overflow: "hidden",
         }}
@@ -310,7 +349,7 @@ export const ShortformComposition: React.FC<ShortformProps> = (props) => {
         )}
       </AbsoluteFill>
 
-      {Array.isArray(editData.behind) && editData.behind.length > 0 && (
+      {!cover && Array.isArray(editData.behind) && editData.behind.length > 0 && (
         <BehindWordsOverlay entries={editData.behind} accent={accent} />
       )}
 
@@ -320,7 +359,7 @@ export const ShortformComposition: React.FC<ShortformProps> = (props) => {
             <Sequence key={i} from={ov.startFrame} durationInFrames={Math.max(1, ov.endFrame - ov.startFrame)}>
               <AbsoluteFill
                 style={{
-                  transform: `scale(${dynScale.toFixed(4)})`,
+                  transform: zoomTransform,
                   transformOrigin: zoomOrigin,
                   zIndex: 22,
                   pointerEvents: "none",
@@ -334,6 +373,7 @@ export const ShortformComposition: React.FC<ShortformProps> = (props) => {
           ),
         )}
 
+      {!cover && (<>
       <SplitFrameOverlay
         mode={editData.split?.mode}
         accent={accent}
@@ -353,7 +393,10 @@ export const ShortformComposition: React.FC<ShortformProps> = (props) => {
         }}
       />
 
-      {editData.hook?.text && editData.hook?.enabled !== false && (
+      </>)}
+      {cover && <CoverOverlay editData={editData} accent={accent} look={hookLook} fallbackTitle={props.title} />}
+
+      {!cover && editData.hook?.text && editData.hook?.enabled !== false && (
         <HookIntro
           text={editData.hook.text}
           label={editData.hook.label}
@@ -366,6 +409,7 @@ export const ShortformComposition: React.FC<ShortformProps> = (props) => {
         />
       )}
 
+      {!cover && (<>
       {editData.captionsEnabled !== false && capStyle !== "none" && capStyle === "stacked" && cues.length > 0 && (
         <ShortformStackedCaptions cues={cues} accent={capAccent} bottomPct={captionBottomPct} look={capLook} />
       )}
@@ -380,7 +424,8 @@ export const ShortformComposition: React.FC<ShortformProps> = (props) => {
       )}
 
       <CutFlashes cutFrames={cutFrames} />
-      {editData.soundtrack?.enabled && editData.soundtrack?.file && (
+      </>)}
+      {!cover && editData.soundtrack?.enabled && editData.soundtrack?.file && (
         <Audio
           src={staticFile(editData.soundtrack.file)}
           volume={(f) =>
@@ -393,7 +438,7 @@ export const ShortformComposition: React.FC<ShortformProps> = (props) => {
           }
         />
       )}
-      {props.sfxSrc && <Audio src={staticFile(props.sfxSrc)} />}
+      {!cover && props.sfxSrc && <Audio src={staticFile(props.sfxSrc)} />}
     </AbsoluteFill>
   );
 };

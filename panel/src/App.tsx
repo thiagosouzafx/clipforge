@@ -1,3 +1,4 @@
+import { isOut } from "./lib";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowUpRight, ChevronLeft, ChevronRight } from "lucide-react";
 import {
@@ -38,6 +39,7 @@ export function App() {
   const [currentSec, setCurrentSec] = useState(0);
   const [busy, setBusy] = useState(false);
   const [picking, setPicking] = useState(false);
+  const [coverView, setCoverView] = useState(false);
   const [message, setMessage] = useState<{ text: string; error?: boolean } | null>(null);
   const [noteOpen, setNoteOpen] = useState(false);
   const [note, setNote] = useState("");
@@ -88,6 +90,7 @@ export function App() {
     history.replaceState(null, "", `#${encodeURIComponent(selectedId)}`);
     setNoteOpen(false);
     setNote("");
+    setCoverView(false);
     setProps(null);
     setWords(null);
     setWave(null);
@@ -302,7 +305,7 @@ export function App() {
   };
 
   const approve = () => {
-    if (!clip || busy || clip.status === "descartado" || clip.status === "renderizado") return;
+    if (!clip || busy || isOut(clip.status) || clip.status === "renderizado") return;
     const id = clip.id;
     if (clip.status === "aprovado") return nextOpenAfter(batch, id);
     void run(() => api.approve(id), `${clip.title}: aprovado.`, (data) => nextOpenAfter(data, id));
@@ -310,7 +313,7 @@ export function App() {
 
   const discard = () => {
     if (!clip || busy || clip.status === "renderizado") return;
-    const undo = clip.status === "descartado";
+    const undo = isOut(clip.status);
     void run(() => api.discard(clip.id, undo), undo ? "Corte restaurado." : `${clip.title}: descartado.`);
   };
 
@@ -348,12 +351,23 @@ export function App() {
     onStyle: (patch: Partial<ClipStyle>) => edit("style", patch, "Estilo aplicado."),
     onHook: (lines, accentLine) => edit("hook", { lines, accentLine }, "Hook atualizado."),
     onCover: () => edit("cover", { frame: player.current?.frame() ?? 0 }, "Capa definida neste frame."),
+    coverView,
+    onCoverView: (on) => {
+      setCoverView(on);
+      player.current?.pause();
+      if (on && clip?.cover_frame != null) player.current?.seek(clip.cover_frame / 30);
+    },
   };
 
   const onTranscript = (a: TranscriptAction) => {
     if (a.kind === "edges") edit("edges", { start: a.start, end: a.end }, a.start != null ? "Início ajustado." : "Fim ajustado.");
     else if (a.kind === "span") edit("span", a, a.remove ? "Trecho removido." : "Trecho restaurado.");
-    else if (a.kind === "emphasis") edit("emphasis", a, "Ênfase atualizada.");
+    else if (a.kind === "spans")
+      edit("span", { spans: a.spans, remove: a.remove }, a.remove ? "Trecho removido." : "Trecho restaurado.");
+    else if (a.kind === "emphasis")
+      edit("emphasis", { words: a.words, on: a.on }, a.on ? `Ênfase em ${a.words.length} palavra${a.words.length > 1 ? "s" : ""}.` : "Ênfase retirada.");
+    else if (a.kind === "zoomsegs")
+      edit("zoomseg", { spans: a.spans, on: a.on }, a.on ? `Zoom de ênfase em ${a.spans.length} trecho${a.spans.length > 1 ? "s" : ""}.` : "Zoom de ênfase retirado.");
     else if (a.kind === "gap") edit("gap", a, "Pausa ajustada à mão.");
     else if (a.kind === "zoomseg") edit("zoomseg", a, "Ênfase do trecho atualizada.");
     else if (a.kind === "joins")
@@ -436,6 +450,7 @@ export function App() {
           loading={loadingClip}
           fallbackUrl={clip.preview.url}
           guide={picking ? null : guide}
+          cover={coverView}
           pickPoint={
             picking
               ? {
@@ -453,7 +468,7 @@ export function App() {
           <Timeline
             words={words}
             wave={wave}
-            busy={busy || finished || clip.status === "descartado"}
+            busy={busy || finished || isOut(clip.status)}
             getFrame={getFrame}
             onSeek={(t) => player.current?.seek(t)}
             onAction={onTranscript}
@@ -469,7 +484,7 @@ export function App() {
           <Transcript
             words={words}
             currentSec={currentSec}
-            busy={busy || finished || clip.status === "descartado"}
+            busy={busy || finished || isOut(clip.status)}
             onSeek={(t) => player.current?.seek(t)}
             onAction={onTranscript}
             hover={hover}
@@ -540,12 +555,12 @@ export function App() {
           </div>
           <div className="flex shrink-0 items-center gap-2">
             <Button variant="danger" disabled={busy || finished} onClick={discard}>
-              {clip.status === "descartado" ? "Restaurar" : "Descartar"} <Kbd>X</Kbd>
+              {isOut(clip.status) ? "Restaurar" : "Descartar"} <Kbd>X</Kbd>
             </Button>
-            <Button disabled={busy || finished || clip.status === "descartado"} onClick={() => setNoteOpen(true)}>
+            <Button disabled={busy || finished || isOut(clip.status)} onClick={() => setNoteOpen(true)}>
               Pedir ajuste à IA <Kbd>N</Kbd>
             </Button>
-            <Button variant="primary" disabled={busy || finished || clip.status === "descartado"} onClick={approve}>
+            <Button variant="primary" disabled={busy || finished || isOut(clip.status)} onClick={approve}>
               {clip.status === "aprovado" ? "Aprovado · próximo" : "Aprovar e próximo"} <Kbd>A</Kbd>
             </Button>
             <div className="mx-1 h-6 w-px bg-border" />

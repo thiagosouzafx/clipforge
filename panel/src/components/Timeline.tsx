@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ClipWords, Gap, Joins, Wave, ZoomSegment } from "../api";
 import { fmtTime } from "../api";
+import { ZoomIn, ZoomOut } from "lucide-react";
 import { cn } from "../lib";
 import type { TranscriptAction } from "./Transcript";
 
@@ -60,7 +61,10 @@ export function Timeline({ words, wave, busy, getFrame, onSeek, onAction, hover,
   const [gapDrag, setGapDrag] = useState<{ g: Gap; edge: "start" | "end"; t: number } | null>(null);
   const [jms, setJms] = useState(joins.ms);
   useEffect(() => setJms(joins.ms), [joins.ms, words.clip_id]);
+  useEffect(() => setZoom(1), [words.clip_id]);
   const scroller = useRef<HTMLDivElement>(null);
+  const root = useRef<HTMLDivElement>(null);
+  const [scrollX, setScrollX] = useState(0);
   const canvas = useRef<HTMLCanvasElement>(null);
   const playhead = useRef<HTMLDivElement>(null);
   const [viewW, setViewW] = useState(800);
@@ -78,7 +82,11 @@ export function Timeline({ words, wave, busy, getFrame, onSeek, onAction, hover,
   const e = ranges[ranges.length - 1]?.end ?? w1;
   const total = words.total;
   const domain = mode === "fonte" ? w1 - w0 : total;
-  const pps = (Math.max(200, viewW - 2) / Math.max(1, domain)) * zoom;
+  const basePps = Math.max(200, viewW - 2) / Math.max(1, domain);
+  // Teto: ~400 px por segundo (palavra por palavra). Acima disso só pesa e não mostra nada novo.
+  const maxZoom = Math.max(1, Math.min(64, 400 / basePps));
+  const zoomC = Math.min(maxZoom, Math.max(1, zoom));
+  const pps = basePps * zoomC;
   const width = Math.max(viewW - 2, domain * pps);
   const silences = words.gaps.filter((g) => g.kind === "silence");
   const manual = words.gaps.filter((g) => g.kind === "manual");
@@ -109,34 +117,38 @@ export function Timeline({ words, wave, busy, getFrame, onSeek, onAction, hover,
   }, []);
 
   // Waveform: em "fonte" toda a janela (mantido claro, removido/fora escuro); em "resultado" só o que fica.
+  // O canvas cobre só a parte visível (posicionado no scroll): com zoom alto a faixa passa de dezenas de milhares
+  // de pixels e um canvas desse tamanho travava a interface.
   useEffect(() => {
     const c = canvas.current;
     if (!c) return;
     const dpr = window.devicePixelRatio || 1;
     const h = c.clientHeight;
-    c.width = Math.ceil(width * dpr);
+    const vw = Math.max(1, Math.min(viewW, width - scrollX));
+    c.width = Math.ceil(vw * dpr);
     c.height = Math.ceil(h * dpr);
     const ctx = c.getContext("2d")!;
     ctx.scale(dpr, dpr);
-    ctx.clearRect(0, 0, width, h);
+    ctx.clearRect(0, 0, vw, h);
+    ctx.translate(-scrollX, 0);
     for (const r of ranges) {
       ctx.fillStyle = "rgba(237,237,239,0.06)";
       ctx.fillRect(x(r.start), 0, Math.max(1, x(r.end) - x(r.start)), h);
     }
     if (!wave || !wave.max.length) return;
-    const peak = Math.max(0.01, ...wave.max);
+    let peak = 0.01;
+    for (const v of wave.max) if (v > peak) peak = v;
     const keep = (t: number) => ranges.some((r) => t >= r.start && t <= r.end);
     const step = 2;
-    for (let px = 0; px < width; px += step) {
+    for (let px = Math.floor(scrollX / step) * step; px < scrollX + vw; px += step) {
       const t = mode === "fonte" ? w0 + px / pps : outToSrc(ranges, px / pps);
       const i = Math.floor((t - wave.start) * wave.peaksPerSec);
       const v = i >= 0 && i < wave.max.length ? wave.max[i] / peak : 0;
       const bar = Math.max(1, v * (h - 8));
-      const inside = keep(t);
-      ctx.fillStyle = inside ? "rgba(237,237,239,0.62)" : "#2A2A30";
+      ctx.fillStyle = keep(t) ? "rgba(237,237,239,0.62)" : "#2A2A30";
       ctx.fillRect(px, (h - bar) / 2, step - 0.5, bar);
     }
-  }, [wave, ranges, width, pps, mode, w0, x]);
+  }, [wave, ranges, width, pps, mode, w0, x, scrollX, viewW]);
 
   // Playhead: lê o frame do player a cada quadro; rola a faixa junto quando o tempo anda.
   useEffect(() => {
@@ -158,27 +170,66 @@ export function Timeline({ words, wave, busy, getFrame, onSeek, onAction, hover,
     return () => cancelAnimationFrame(raf);
   }, [getFrame, mode, x, pps, ranges]);
 
-  // Ctrl+rolagem: zoom ancorado no mouse.
-  useEffect(() => {
+  // Zoom ancorado: guarda o ponto (fração da faixa) que deve ficar sob o mouse/centro e reposiciona o scroll
+  // depois que a largura nova for aplicada.
+  const anchorRef = useRef<{ frac: number; mx: number } | null>(null);
+  const zoomTo = useCallback(
+    (nz: number, mx?: number) => {
+      const el = scroller.current;
+      if (!el) return;
+      const at = mx ?? el.clientWidth / 2;
+      anchorRef.current = { frac: (el.scrollLeft + at) / Math.max(1, width), mx: at };
+      setZoom(Math.min(maxZoom, Math.max(1, nz)));
+    },
+    [width, maxZoom],
+  );
+  useLayoutEffect(() => {
     const el = scroller.current;
+    const a = anchorRef.current;
+    if (!el || !a) return;
+    anchorRef.current = null;
+    el.scrollLeft = Math.max(0, a.frac * width - a.mx);
+    setScrollX(el.scrollLeft);
+  }, [width]);
+
+  // Ctrl+rolagem em qualquer ponto da linha do tempo: zoom proporcional ao giro (mouse ou trackpad), aplicado no
+  // máximo uma vez por quadro. Sem isso o navegador também dava zoom na página inteira.
+  const zoomRef = useRef({ zoom: zoomC, zoomTo });
+  zoomRef.current = { zoom: zoomC, zoomTo };
+  useEffect(() => {
+    const el = root.current;
     if (!el) return;
+    let pending = 1;
+    let mx: number | undefined;
+    let raf = 0;
     const onWheel = (ev: WheelEvent) => {
       if (!ev.ctrlKey && !ev.metaKey) return;
       ev.preventDefault();
-      const rect = el.getBoundingClientRect();
-      const mx = ev.clientX - rect.left;
-      const anchor = (el.scrollLeft + mx) / width;
-      setZoom((z) => {
-        const nz = Math.min(16, Math.max(1, z * (ev.deltaY < 0 ? 1.25 : 0.8)));
-        requestAnimationFrame(() => {
-          el.scrollLeft = anchor * Math.max(viewW - 2, domain * (Math.max(200, viewW - 2) / Math.max(1, domain)) * nz) - mx;
+      const dy = ev.deltaMode === 1 ? ev.deltaY * 33 : ev.deltaMode === 2 ? ev.deltaY * 400 : ev.deltaY;
+      pending *= Math.exp(-Math.max(-300, Math.min(300, dy)) * 0.0015);
+      const sc = scroller.current;
+      if (sc) {
+        const r = sc.getBoundingClientRect();
+        mx = Math.max(0, Math.min(sc.clientWidth, ev.clientX - r.left));
+      }
+      if (!raf)
+        raf = requestAnimationFrame(() => {
+          raf = 0;
+          const { zoom: z, zoomTo: go } = zoomRef.current;
+          go(z * pending, mx);
+          pending = 1;
         });
-        return nz;
-      });
     };
     el.addEventListener("wheel", onWheel, { passive: false });
-    return () => el.removeEventListener("wheel", onWheel);
-  }, [width, viewW, domain]);
+    return () => {
+      el.removeEventListener("wheel", onWheel);
+      cancelAnimationFrame(raf);
+    };
+  }, []);
+
+  // Slider da lupa: escala logarítmica (cada passo aumenta o mesmo tanto).
+  const toSlider = (z: number) => (maxZoom <= 1 ? 0 : Math.round((Math.log(z) / Math.log(maxZoom)) * 100));
+  const fromSlider = (v: number) => Math.exp((v / 100) * Math.log(maxZoom));
 
   // Del remove o trecho mantido selecionado.
   useEffect(() => {
@@ -304,7 +355,7 @@ export function Timeline({ words, wave, busy, getFrame, onSeek, onAction, hover,
   const de = drag?.edge === "end" ? drag.t : e;
 
   return (
-    <div className="flex flex-col border-t border-border bg-surface">
+    <div ref={root} className="flex flex-col border-t border-border bg-surface">
       <div className="flex min-h-8 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-1 text-[12px]">
         <div className="flex h-6 overflow-hidden rounded-[6px] border border-border">
           {(["fonte", "resultado"] as const).map((m, i) => (
@@ -441,18 +492,60 @@ export function Timeline({ words, wave, busy, getFrame, onSeek, onAction, hover,
             aria-label="Trecho mínimo entre cortes"
           />
           <span className="w-12 text-muted tabular-nums">{keep} ms</span>
-          <span className="hidden text-[11px] text-muted 2xl:inline">Ctrl+rolagem: zoom</span>
+          <span className="h-4 w-px bg-border" />
+          <div className="flex items-center gap-1" title="Zoom da linha do tempo (também Ctrl+rolagem)">
+            <button
+              aria-label="Afastar"
+              disabled={zoomC <= 1}
+              onClick={() => zoomTo(zoomC / 1.5)}
+              className="flex size-6 items-center justify-center rounded-[6px] text-muted hover:bg-surface-2 hover:text-fg disabled:opacity-40"
+            >
+              <ZoomOut className="size-3.5" />
+            </button>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              step={1}
+              value={toSlider(zoomC)}
+              disabled={maxZoom <= 1}
+              onChange={(ev) => zoomTo(fromSlider(Number(ev.target.value)))}
+              className="w-20 accent-[#F5A524]"
+              aria-label="Zoom da linha do tempo"
+            />
+            <button
+              aria-label="Aproximar"
+              disabled={zoomC >= maxZoom}
+              onClick={() => zoomTo(zoomC * 1.5)}
+              className="flex size-6 items-center justify-center rounded-[6px] text-muted hover:bg-surface-2 hover:text-fg disabled:opacity-40"
+            >
+              <ZoomIn className="size-3.5" />
+            </button>
+            <button
+              onClick={() => zoomTo(1)}
+              disabled={zoomC <= 1}
+              className="h-6 rounded-[6px] px-1.5 text-[11px] text-muted hover:bg-surface-2 hover:text-fg disabled:opacity-40"
+              title="Ver o corte inteiro"
+            >
+              {zoomC <= 1.01 ? "1×" : `${zoomC < 10 ? zoomC.toFixed(1) : Math.round(zoomC)}×`}
+            </button>
+          </div>
         </div>
       </div>
 
       <div
         ref={scroller}
         className={cn("relative mx-4 mb-2 h-14 overflow-x-auto overflow-y-hidden rounded-[6px] border border-border bg-bg", busy && "opacity-70")}
+        onScroll={(ev) => setScrollX((ev.currentTarget as HTMLDivElement).scrollLeft)}
         onPointerMove={(ev) => moveGapDrag(ev) || moveDrag(ev)}
         onPointerUp={() => endGapDrag() || endDrag()}
       >
         <div className="relative h-full" style={{ width }}>
-          <canvas ref={canvas} className="absolute inset-0 h-full" style={{ width }} />
+          <canvas
+            ref={canvas}
+            className="pointer-events-none absolute inset-y-0 h-full"
+            style={{ left: scrollX, width: Math.max(1, Math.min(viewW, width - scrollX)) }}
+          />
 
           {mode === "fonte" && (
             <>
@@ -580,7 +673,7 @@ export function Timeline({ words, wave, busy, getFrame, onSeek, onAction, hover,
                   style={{ left: g.t * pps }}
                 >
                   <span className={cn("mx-auto block h-full w-[2px]", g.kind === "silence" ? "bg-silence" : "bg-cut")} />
-                  {zoom * (viewW / Math.max(1, total)) * 0.8 > 20 && (
+                  {zoomC * (viewW / Math.max(1, total)) * 0.8 > 20 && (
                     <span
                       className={cn(
                         "absolute top-0.5 left-1.5 rounded-[3px] bg-bg/80 px-1 text-[10px] leading-3 tabular-nums",

@@ -30,8 +30,9 @@ Vêm do preset do canal (`presets/<nome>.yaml`, ex.: `ivp-culto`), aplicado auto
 O usuário muda no painel e salva como padrão. Fundo com gradiente só embaixo (atrás da legenda), nunca em cima.
 
 ## Capa
-Um frame do próprio corte (rosto legível), escolhido pelo redator e ajustável no painel. Sai como PNG 1080×1920
-com o mesmo nome do MP4.
+Desenhada: o frame escolhido (rosto legível), sem legenda, com o hook diagramado na metade de baixo. Rosto e texto
+ficam dentro da área 3:4 central (1080×1440, a grade do perfil do Instagram e de outras redes). O redator sugere o
+frame; o usuário ajusta no painel (Capa → Usar este frame / Ver capa). Sai como PNG 1080×1920 com o mesmo nome do MP4.
 
 ## Copy (textos-para-postagem.txt)
 Dois parágrafos de 25 a 30 palavras. O segundo termina com

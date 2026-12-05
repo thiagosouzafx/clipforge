@@ -2,8 +2,9 @@
 
 O render se adapta à máquina (Windows/NVIDIA, Mac/VideoToolbox, Intel QSV, AMD AMF ou só CPU). Cada encoder de
 hardware é testado de verdade (1 s de vídeo sintético) antes de ser adotado; o resultado fica em cache por
-versão do ffmpeg + driver. Override: variáveis CLIPFORGE_ENCODER / CLIPFORGE_CONCURRENCY / CLIPFORGE_GL ou o
-arquivo `clipforge.hardware.yaml` na raiz do workspace (chaves encoder, concurrency, gl).
+versão do ffmpeg + driver. Override: variáveis CLIPFORGE_ENCODER / CLIPFORGE_CONCURRENCY / CLIPFORGE_GL /
+CLIPFORGE_REMOTION_GPU ou o
+arquivo `clipforge.hardware.yaml` na raiz do workspace (chaves encoder, concurrency, gl, remotion_gpu).
 
     python -m clipforge.hardware        # diagnóstico
 """
@@ -123,7 +124,7 @@ def _overrides(workspace: Path | None) -> dict[str, Any]:
             out.update(yaml.safe_load((workspace / "clipforge.hardware.yaml").read_text(encoding="utf-8")) or {})
         except Exception:
             pass
-    for key in ("encoder", "concurrency", "concurrency_fallback", "gl"):
+    for key in ("encoder", "concurrency", "concurrency_fallback", "gl", "remotion_gpu"):
         v = os.environ.get(f"CLIPFORGE_{key.upper()}")
         if v:
             out[key] = v
@@ -182,8 +183,8 @@ def _profile(workspace_key: str) -> dict[str, Any]:
         "encoder": chosen,
         "remotion_concurrency": conc,
         "remotion_gl": gl,
-        # VideoToolbox no próprio Remotion (só Mac); no resto o Remotion codifica em CPU.
-        "remotion_hw": "if-possible" if system == "Darwin" else None,
+        # Encoder de GPU do Remotion (NVENC, VideoToolbox...): testado na calibração (remotion_gpu_encode).
+        "remotion_hw": None,
         "overrides": ov,
     }
 
@@ -196,14 +197,36 @@ def _machine_key(p: dict[str, Any]) -> str:
     return f"{p['system']}|{p['cpu']}|{p['cores']}|{p['ram_gb']}"
 
 
-def calibrated_concurrency(workspace: Path | str | None = None) -> int | None:
-    """Concurrency medida nesta máquina (benchmark real), se houver. Lida do cache a cada chamada."""
+CALIBRATION_VERSION = 2  # v2: aquecimento antes de medir + teste do encoder de GPU do próprio Remotion
+
+
+def _calibration(workspace: Path | str | None = None) -> dict[str, Any]:
     p = profile(workspace)
     try:
         cal = json.loads(CACHE.read_text(encoding="utf-8")).get("calibration") or {}
     except Exception:
-        return None
-    return int(cal["best"]) if cal.get("machine") == _machine_key(p) and cal.get("best") else None
+        return {}
+    if cal.get("machine") != _machine_key(p) or cal.get("version") != CALIBRATION_VERSION:
+        return {}
+    return cal
+
+
+def calibrated_concurrency(workspace: Path | str | None = None) -> int | None:
+    """Concurrency medida nesta máquina (benchmark real), se houver. Lida do cache a cada chamada."""
+    cal = _calibration(workspace)
+    return int(cal["best"]) if cal.get("best") else None
+
+
+def remotion_gpu_encode(workspace: Path | str | None = None) -> bool:
+    """O ffmpeg do próprio Remotion codifica na GPU nesta máquina (testado na calibração)?
+
+    É outro ffmpeg que o do sistema: com NVIDIA, ele funciona mesmo com driver antigo demais para o ffmpeg do sistema.
+    Override: CLIPFORGE_REMOTION_GPU=0/1 ou remotion_gpu no clipforge.hardware.yaml.
+    """
+    ov = profile(workspace)["overrides"]
+    if ov.get("remotion_gpu") is not None:
+        return str(ov["remotion_gpu"]).lower() in ("1", "true", "yes", "sim")
+    return bool(_calibration(workspace).get("gpu_encode"))  # medido mais rápido que o x264 veryfast
 
 
 def calibrate(workspace: Path | str | None, base_cmd: list[str], out_dir: Path, *, frames: int = 120,
@@ -212,34 +235,54 @@ def calibrate(workspace: Path | str | None, base_cmd: list[str], out_dir: Path, 
 
     "Núcleos − 1" estoura em CPUs antigas (instâncias do Chromium disputando os mesmos núcleos físicos) e
     desperdiça em CPUs novas; medir é o único jeito confiável de render bem em qualquer PC/Mac.
+    Antes de medir: um render curto de aquecimento (a 1ª rodada pagava o arranque frio e saía injustamente lenta)
+    e, se o encoder de GPU do Remotion funciona aqui, uma corrida GPU × x264 veryfast; as medições de concurrency já
+    usam o encoder vencedor.
+    `base_cmd` não traz flags de encoder: elas vêm de video_encoder_flags.
     """
     import time
     p = profile(workspace)
     cores = p["cores"]
     cands = candidates or sorted({c for c in (2, max(2, cores // 4), max(2, cores // 2), max(2, (3 * cores) // 4),
                                                p["remotion_concurrency"]) if 1 <= c <= max(1, cores)})
-    results: dict[str, float] = {}
     out_dir.mkdir(parents=True, exist_ok=True)
-    for c in cands:
-        out = out_dir / f"bench-{c}.mp4"
+
+    def run(flags: list[str], n: int, conc: int) -> tuple[bool, float]:
+        out = out_dir / f"bench-{conc}.mp4"
         t0 = time.perf_counter()
-        r = subprocess.run([*base_cmd, str(out), f"--frames=0-{frames - 1}", f"--concurrency={c}", "--overwrite"],
+        r = subprocess.run([*base_cmd, str(out), f"--frames=0-{n - 1}", f"--concurrency={conc}", "--overwrite", *flags],
                            cwd=str(cwd) if cwd else None, capture_output=True, text=True, timeout=1800)
         dt = time.perf_counter() - t0
         out.unlink(missing_ok=True)
-        if r.returncode == 0:
+        return r.returncode == 0, dt
+
+    warm = max(2, p["remotion_concurrency"] // 2)
+    run(CPU_ENCODE_FLAGS, 30, warm)  # aquecimento (bundle, cache de disco, Chromium)
+    gpu_ok, _ = run(GPU_ENCODE_FLAGS, 10, warm)  # o encoder de GPU do Remotion funciona aqui?
+    gpu = False
+    if gpu_ok:
+        # Os dois encoders têm qualidade igual ou melhor que o antigo x264 medium; fica o mais rápido nesta máquina.
+        _, t_cpu = run(CPU_ENCODE_FLAGS, frames, warm)
+        ok, t_gpu = run(GPU_ENCODE_FLAGS, frames, warm)
+        gpu = ok and t_gpu < t_cpu
+    flags = GPU_ENCODE_FLAGS if gpu else CPU_ENCODE_FLAGS
+    results: dict[str, float] = {}
+    for c in cands:
+        ok, dt = run(flags, frames, c)
+        if ok:
             results[str(c)] = round(dt, 2)
     if not results:
-        return {"best": None, "results": results}
+        return {"best": None, "results": results, "gpu_encode": gpu}
     best = int(min(results, key=lambda k: results[k]))
     try:
         data = json.loads(CACHE.read_text(encoding="utf-8")) if CACHE.is_file() else {}
     except Exception:
         data = {}
-    data["calibration"] = {"machine": _machine_key(p), "best": best, "results": results, "frames": frames}
+    data["calibration"] = {"machine": _machine_key(p), "version": CALIBRATION_VERSION, "best": best,
+                           "results": results, "frames": frames, "gpu_encode": gpu}
     CACHE.parent.mkdir(parents=True, exist_ok=True)
     CACHE.write_text(json.dumps(data, indent=2), encoding="utf-8")
-    return {"best": best, "results": results}
+    return {"best": best, "results": results, "gpu_encode": gpu}
 
 
 def master_video_args(workspace: Path | str | None = None) -> list[str]:
@@ -254,20 +297,30 @@ def remotion_flags(workspace: Path | str | None = None) -> list[str]:
     flags = [f"--concurrency={conc}"]
     if p["remotion_gl"] != "default":
         flags.append(f"--gl={p['remotion_gl']}")
-    if p["remotion_hw"]:
-        flags.append(f"--hardware-acceleration={p['remotion_hw']}")
     return flags
 
 
-# Encode final do Remotion: CRF (qualidade constante) em vez de bitrate fixo. 6 Mb/s fixos estouravam em cenas
-# escuras/com ruído de palco e deixavam blocos; CRF 17 dá ~10–16 Mb/s em 1080×1920. Frames capturados do
-# Chromium em JPEG 95 (padrão do Remotion é 80, perda visível em rosto e texto).
-REMOTION_QUALITY = ["--codec=h264", "--crf=17", "--x264-preset=medium", "--jpeg-quality=95",
-                    "--pixel-format=yuv420p", "--audio-bitrate=192k"]
+# Encode final do Remotion. Medido num corte real (i7-2700K + GTX 1060, 300 frames, SSIM contra referência quase
+# sem perda): x264 medium CRF 17 = 0,9902; x264 veryfast CRF 16 = 0,9904 em ~25% menos tempo; NVENC pelo ffmpeg do
+# Remotion a 16 Mb/s = 0,9923 (melhor que o medium) e o mais rápido, liberando a CPU para o Chromium.
+# Frames capturados do Chromium em JPEG 95 (o padrão do Remotion, 80, tem perda visível em rosto e texto).
+REMOTION_QUALITY = ["--codec=h264", "--jpeg-quality=95", "--pixel-format=yuv420p", "--audio-bitrate=192k"]
+GPU_ENCODE_FLAGS = ["--hardware-acceleration=required", "--video-bitrate=16M"]
+CPU_ENCODE_FLAGS = ["--crf=16", "--x264-preset=veryfast"]
 
 
-def remotion_quality_flags() -> list[str]:
-    return list(REMOTION_QUALITY)
+def video_encoder_flags(workspace: Path | str | None = None) -> list[str]:
+    return list(GPU_ENCODE_FLAGS if remotion_gpu_encode(workspace) else CPU_ENCODE_FLAGS)
+
+
+def remotion_quality_flags(workspace: Path | str | None = None, *, encoder: bool = True) -> list[str]:
+    """Flags de qualidade do render; com encoder=True inclui as do encoder escolhido (GPU testada ou x264)."""
+    return [*REMOTION_QUALITY, *(video_encoder_flags(workspace) if encoder else [])]
+
+
+def export_signature(workspace: Path | str | None = None) -> str:
+    """Entra na chave de cache do render: trocar de encoder refaz o corte."""
+    return "h264-" + ("gpu16M" if remotion_gpu_encode(workspace) else "x264vf-crf16") + "-jpeg95-master-crf12-aac192k-bt709-v4"
 
 
 def summary(workspace: Path | str | None = None) -> str:
@@ -275,8 +328,9 @@ def summary(workspace: Path | str | None = None) -> str:
     gpu = p["gpu"]["name"] + f" (driver {p['gpu']['driver']})" if p["gpu"] else "sem GPU NVIDIA"
     conc = next((f.split("=")[1] for f in remotion_flags(workspace) if f.startswith("--concurrency=")), "?")
     cal = "medida" if calibrated_concurrency(workspace) and not p["overrides"].get("concurrency") else "estimada"
+    enc = "GPU" if remotion_gpu_encode(workspace) else "x264 veryfast"
     return (f"{p['system']} · {p['cores']} threads · {p['ram_gb']} GB · {gpu} · encoder {p['encoder']} · "
-            f"Remotion concurrency {conc} ({cal}), gl {p['remotion_gl']}")
+            f"Remotion concurrency {conc} ({cal}), gl {p['remotion_gl']}, vídeo {enc}")
 
 
 def main() -> int:

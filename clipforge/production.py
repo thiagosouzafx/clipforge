@@ -28,7 +28,7 @@ from .gatekeeper import Gatekeeper, calculate_approval_snapshot
 from .matting import load_matting_overlays
 from .publication import plan_publication, write_publication
 from .hardware import (calibrate, calibrated_concurrency, master_video_args, profile as hardware_profile,
-                       remotion_flags, remotion_quality_flags, summary as hardware_summary)
+                       export_signature, remotion_flags, remotion_quality_flags, summary as hardware_summary)
 from .joins import joins_of, video_ranges
 from .runtime import digest, file_identity, file_sha256, operation_lock, read_json, write_json
 
@@ -491,6 +491,25 @@ def export_cover(video, cover, workspace, log):
     temporary.replace(cover)
 
 
+def cover_frame(presentation, duration_seconds, fps=30):
+    """Frame da capa na linha do tempo do corte: o escolhido no painel ou 1,5 s (depois do primeiro piscar)."""
+    total = max(1, int(round(float(duration_seconds) * fps)))
+    chosen = presentation.get("coverFrame")
+    frame = int(chosen) if chosen is not None else int(1.5 * fps)
+    return max(0, min(total - 1, frame))
+
+
+def export_shortform_cover(runner, entry, composition, props, cover, frame, public_dir, chromium, props_path, workspace, log):
+    """Capa desenhada: o quadro limpo do corte no frame escolhido com o hook diagramado dentro da área 3:4
+    (grade do perfil). Mesmo enquadramento, zoom e estilo do vídeo; sem legenda, sem animação."""
+    write_json(props_path, {**props, "coverMode": True})
+    temporary = cover.with_suffix(".part.png")
+    logged_run([*runner, "still", entry, composition, str(temporary), "--props", str(props_path), f"--frame={int(frame)}",
+                "--image-format=png", "--public-dir", str(public_dir), "--browser-executable", str(chromium),
+                *[f for f in remotion_flags(workspace) if f.startswith("--gl=")], "--overwrite"], workspace, log)
+    temporary.replace(cover)
+
+
 def mark_rendered(plan_path, clip_id, snapshot, output):
     with operation_lock(plan_path.with_suffix(".lock")):
         gate = Gatekeeper()
@@ -680,7 +699,7 @@ def run_batch(plan_path, spec_path, workspace, execute=False, bind=False, browse
             mattes_sig = [file_sha256(p) for p, _ in matte_assets] if matte_assets else None
             key = digest({"snapshot": authorization.snapshot_sha256, "presentation": signature,
                           "source": source_hash, "sfx": sfx_sig, "mattes": mattes_sig,
-                          "export": "h264-crf17-jpeg95-master-crf12-aac192k-bt709-v3",
+                          "export": export_signature(workspace),
                           "engine": file_sha256(Path(__file__)),
                           "finishing": file_sha256(Path(__file__).with_name("finishing.py")),
                           "runtime": [file_identity(runtime[1]), file_identity(runtime[2])]})
@@ -875,13 +894,13 @@ def run_batch(plan_path, spec_path, workspace, execute=False, bind=False, browse
                             progress.stage("calibrando")
                         gl = [f for f in remotion_flags(workspace) if not f.startswith("--concurrency=")]
                         cal = calibrate(workspace, [node, str(cli), "render", entry, item["composition"],
-                                                    "--props", str(props_path), *remotion_quality_flags(), *gl, "--public-dir", str(render_public),
+                                                    "--props", str(props_path), *remotion_quality_flags(workspace, encoder=False), *gl, "--public-dir", str(render_public),
                                                     "--browser-executable", str(chromium)],
                                         technical / "_calibracao", cwd=workspace)
                         with Path(log).open("a", encoding="utf-8") as fh:
                             fh.write(f"[hardware] calibração Remotion: {cal}" + chr(10))
                     progress_run([node, str(cli), "render", entry, item["composition"], str(visual_render),
-                                "--props", str(props_path), *remotion_quality_flags(), *remotion_flags(workspace), "--overwrite",
+                                "--props", str(props_path), *remotion_quality_flags(workspace), *remotion_flags(workspace), "--overwrite",
                                 "--public-dir", str(render_public), "--browser-executable", str(chromium)], workspace, log,
                                  progress)
                     if progress:
@@ -917,7 +936,7 @@ def run_batch(plan_path, spec_path, workspace, execute=False, bind=False, browse
                         raise ValueError(f"Falha de QC numérico: {'; '.join(qc['blockers'])}")
                 else:
                     logged_run([node, str(cli), "render", entry, item["composition"], str(output),
-                                "--props", str(props_path), *remotion_quality_flags(), *remotion_flags(workspace), "--overwrite",
+                                "--props", str(props_path), *remotion_quality_flags(workspace), *remotion_flags(workspace), "--overwrite",
                                 "--public-dir", str(render_public), "--browser-executable", str(chromium)], workspace, log)
                     qc = validate_video(output, duration, 1080, 1920)
                 if material(workspace, item) != signature or file_identity(source) != current_source:
@@ -928,7 +947,13 @@ def run_batch(plan_path, spec_path, workspace, execute=False, bind=False, browse
                 if item["props"].get("openingHook") or ((item["props"].get("editData") or {}).get("hook") or {}).get("enabled"):
                     if progress:
                         progress.stage("capa")
-                    export_cover(output, cover, workspace, log)
+                    if item["composition"].endswith("-shortform-vertical") and video_metadata_has_real_file:
+                        export_shortform_cover(
+                            [node, str(cli)], entry, item["composition"], props, cover,
+                            cover_frame(presentation, duration), render_public, chromium, technical / f"{key}-cover-props.json",
+                            workspace, log)
+                    else:
+                        export_cover(output, cover, workspace, log)
                     state["clips"][clip["id"]]["cover_sha256"] = file_sha256(cover)
                 state["clips"][clip["id"]].update(status="passed", sha256=file_sha256(output), qc=qc,
                                                    real_media=video_metadata_has_real_file,

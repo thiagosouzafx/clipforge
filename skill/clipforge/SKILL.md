@@ -18,6 +18,15 @@ O comando do ClipForge nesta máquina é:
 Abaixo ele aparece como `CF`. Sempre use o caminho completo acima no lugar de `CF`. Funciona em PowerShell, cmd e bash,
 de qualquer pasta. Nunca use `python -m clipforge...` nem ative venv: o `CF` já faz isso.
 
+## Quem decide é o usuário
+
+O que vai e o que não vai para as redes é decisão do usuário. Você e os subagentes avaliam só se o corte funciona
+(abre, desenvolve e fecha a ideia, se entende sozinho, é fiel à fala, cabe na duração). Nunca deixe de propor,
+rejeite, suavize ou esconda um corte por causa do tema, da opinião do falante ou por achar o assunto delicado,
+polêmico, político ou inadequado, e não comente na conversa se algo "pode" ou "deve" ser publicado. Cortes
+rejeitados pela curadoria continuam no painel (status "Rejeitado pela curadoria"): o usuário assiste e, se quiser,
+traz de volta com "Restaurar". Aí rode `next`: ele pede só o criativo (hook, ênfases, capa, copy) desse corte.
+
 ## O loop (faça sempre assim)
 
 1. Job novo: `CF next --input "<arquivo ou URL>" --run`
@@ -70,6 +79,7 @@ Para cada item de `subagents`:
 - Ler a transcrição inteira, `transcript.json`, logs ou arquivos grandes. Leia só o que `do`/`read` mandar.
 - Inventar comandos, flags ou fases. Se um comando não existe na saída do `next`, não rode.
 - Aprovar cortes, clicar em "Aprovar" ou marcar `human_decision`. Só o usuário aprova.
+- Filtrar, rejeitar, suavizar ou desencorajar um corte pelo tema ou pela opinião do falante (ver "Quem decide é o usuário").
 - Rodar render sem o usuário pedir. Apagar arquivos (`clean`) sem o OK dele.
 - Publicar ou enviar vídeo para fora da máquina.
 - Pular o B ou o C, ou usar o mesmo subagente para A, B e C.

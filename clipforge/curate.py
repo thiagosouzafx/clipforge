@@ -327,7 +327,8 @@ def review(job: Path, role: str, reviewer: str, verdicts: list[dict[str, Any]]) 
 
 def _finalize(job: Path, exclude: set[str] | None = None) -> list[str]:
     """curation_status=passed só quando A/B/C passaram E o criativo (hook, ênfases, capa, copy, estilo) valida."""
-    from .next import validate
+    from .gatekeeper import editorial_digest
+    from .next import user_restored, validate
     v = validate(job)
     plan_path = job / "edit-plan.json"
     plan = read(plan_path)
@@ -336,6 +337,14 @@ def _finalize(job: Path, exclude: set[str] | None = None) -> list[str]:
         if c.get("status") == "withdrawn" or c.get("curation_status") == "rejected":
             continue
         c_ok = any(r["role"] == "C" and r["status"] == "passa" for r in c.get("reviews", []))
+        if not c_ok and user_restored(c):
+            # Trazido de volta pelo usuário: a decisão editorial dele vale para o conteúdo atual.
+            c["human_editorial_approval"] = {
+                "version": int(c.get("editorial_version", c.get("version", 1))),
+                "editorial_sha256": editorial_digest(plan, c),
+                "notes": "Trazido de volta pelo usuário no painel (a curadoria tinha rejeitado).",
+            }
+            c_ok = True
         if c_ok and c["id"] not in v["errors"] and c["id"] not in (exclude or set()):
             c["curation_status"] = "passed"
             passed.append(c["id"])

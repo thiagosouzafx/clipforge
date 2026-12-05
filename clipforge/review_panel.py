@@ -1140,10 +1140,19 @@ class ReviewPanelHandler(BaseHTTPRequestHandler):
             mk = payload.get("min_keep_ms")
             res = ce.set_silences(job, cid, bool(payload.get("enabled")), float(payload.get("min_pause_ms") or 450),
                                   None if mk is None else float(mk))
+        elif action == "span" and payload.get("spans"):
+            remove = bool(payload.get("remove"))
+            for sp in sorted(payload["spans"], key=lambda x: float(x["start"])):
+                res = ce.toggle_span(job, cid, float(sp["start"]), float(sp["end"]), remove)
         elif action == "span":
             res = ce.toggle_span(job, cid, float(payload["start"]), float(payload["end"]), bool(payload.get("remove")))
         elif action == "emphasis":
-            res = ce.toggle_emphasis(job, cid, int(payload["seg"]), int(payload["wi"]))
+            if payload.get("words"):
+                on = payload.get("on")
+                res = ce.set_emphasis(job, cid, [(int(w["seg"]), int(w["wi"])) for w in payload["words"]],
+                                      None if on is None else bool(on))
+            else:
+                res = ce.toggle_emphasis(job, cid, int(payload["seg"]), int(payload["wi"]))
         elif action == "hook":
             res = ce.set_hook(job, cid, payload.get("lines"), payload.get("accentLine"), payload.get("label"))
         elif action == "cover":
@@ -1158,6 +1167,10 @@ class ReviewPanelHandler(BaseHTTPRequestHandler):
             res = ce.set_joins(job, cid, str(payload.get("mode") or "none"), float(payload.get("ms") or 0))
         elif action == "zoom":
             res = ce.set_zoom(job, cid, dict(payload.get("zoom") or {}))
+        elif action == "zoomseg" and payload.get("spans"):
+            on = payload.get("on")
+            res = ce.mark_zoom_segments(job, cid, [(float(x["start"]), float(x["end"])) for x in payload["spans"]],
+                                        None if on is None else bool(on))
         elif action == "zoomseg":
             on = payload.get("on")
             res = ce.toggle_zoom_segment(job, cid, float(payload["start"]), float(payload["end"]),

@@ -1,3 +1,4 @@
+import { isOut } from "../lib";
 import { AlertTriangle, Check, X } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import type { Clip, ClipStyle, Review, StyleOption, TextStyle } from "../api";
@@ -235,11 +236,14 @@ export interface StyleHandlers {
   onStyle: (patch: Partial<ClipStyle>) => void;
   onHook: (lines: string[], accentLine: number) => void;
   onCover: () => void;
+  /** Prévia da capa desenhada (hook diagramado na área 3:4) no lugar do vídeo. */
+  coverView: boolean;
+  onCoverView: (on: boolean) => void;
 }
 
 function StylePanel({ clip, busy, handlers }: { clip: Clip; busy: boolean; handlers: StyleHandlers }) {
   const { captions, headlines } = clip.style_options;
-  const locked = busy || clip.status === "descartado" || clip.status === "renderizado";
+  const locked = busy || isOut(clip.status) || clip.status === "renderizado";
   const els = clip.style.elements || {};
   return (
     <div className="space-y-5 px-4 pb-6">
@@ -285,10 +289,19 @@ function StylePanel({ clip, busy, handlers }: { clip: Clip; busy: boolean; handl
           <span className="text-fg tabular-nums">
             {clip.cover_frame != null ? fmtTime(clip.cover_frame / 30) : <span className="text-muted">não definida</span>}
           </span>
-          <Button size="sm" disabled={locked} onClick={handlers.onCover}>
-            Usar este frame
-          </Button>
+          <div className="flex gap-1.5">
+            <Button size="sm" disabled={!clip.dressed} onClick={() => handlers.onCoverView(!handlers.coverView)}>
+              {handlers.coverView ? "Voltar ao vídeo" : "Ver capa"}
+            </Button>
+            <Button size="sm" disabled={locked} onClick={handlers.onCover}>
+              Usar este frame
+            </Button>
+          </div>
         </div>
+        <p className="mt-1.5 text-[12px] text-muted">
+          A capa é o frame escolhido sem legenda, com o hook diagramado. Rosto e texto ficam dentro da área 3:4 (a grade do
+          perfil), marcada em tracejado na prévia.
+        </p>
       </div>
     </div>
   );
@@ -311,7 +324,7 @@ function VisualBar({ clip, busy, handlers }: { clip: Clip; busy: boolean; handle
     setScope(null);
     setError(null);
   }, [clip.id]);
-  const locked = busy || !clip.dressed || clip.status === "descartado";
+  const locked = busy || !clip.dressed || isOut(clip.status);
   const h = clip.history;
   return (
     <div className="space-y-2 border-b border-border px-4 py-3">

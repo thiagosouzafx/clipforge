@@ -701,7 +701,8 @@ def dress_job(job: Path, *, preset_name: str | None = None, workspace: Path = RE
     t0 = time.time()
     todo = [
         c["id"] for c in plan.get("clips", [])
-        if c.get("status") != "withdrawn" and c.get("curation_status") == "passed"
+        # Rejeitados pela curadoria também são vestidos: o usuário assiste no painel e decide se trazem de volta.
+        if ((c.get("status") != "withdrawn" and c.get("curation_status") == "passed") or c.get("curation_status") == "rejected")
         and c.get("human_decision") != "approved"  # nunca mexe num corte já aprovado
         and (force or not is_dressed(job, c))
     ]
@@ -808,20 +809,38 @@ def toggle_span(job: Path, cid: str, start: float, end: float, remove: bool) -> 
 
 
 def toggle_emphasis(job: Path, cid: str, segment_id: int, word_index: int) -> dict[str, Any]:
+    return set_emphasis(job, cid, [(segment_id, word_index)])
+
+
+def set_emphasis(job: Path, cid: str, words: list[tuple[int, int]], on: bool | None = None) -> dict[str, Any]:
+    """Ênfase de legenda em várias palavras de uma vez (seleção com Shift/Ctrl no painel).
+
+    on=None alterna: se todas já têm ênfase, tira de todas; senão, põe em todas.
+    """
     plan = read_json(_plan_path(job))
     clip = _clip(plan, cid)
     pres = clip.get("presentation") or {}
     current = list(pres.get("emphasisWords") or [])
-    hit = [e for e in current if int(e.get("segmentId", -1)) == segment_id and int(e.get("wordIndex", -1)) == word_index]
-    if hit:
-        current = [e for e in current if e not in hit]
+    keys = list(dict.fromkeys((int(s), int(w)) for s, w in words))
+    if not keys:
+        raise ValueError("Selecione ao menos uma palavra.")
+    have = {(int(e.get("segmentId", -1)), int(e.get("wordIndex", -1))) for e in current}
+    if on is None:
+        on = not all(k in have for k in keys)
+    if not on:
+        current = [e for e in current if (int(e.get("segmentId", -1)), int(e.get("wordIndex", -1))) not in set(keys)]
     else:
-        seg = next((s for s in _transcript(job).get("segments", []) if int(s.get("id", -1)) == segment_id), None)
-        if seg is None or word_index >= len(seg.get("words") or []):
-            raise ValueError("Palavra fora da transcrição.")
-        w = seg["words"][word_index]
-        current.append({"segmentId": segment_id, "wordIndex": word_index, "word": w["word"].strip(),
-                        "sourceStart": float(w.get("source_start", w["start"])), "role": "core"})
+        segs = {int(s.get("id", -1)): s for s in _transcript(job).get("segments", [])}
+        for sid, wi in keys:
+            if (sid, wi) in have:
+                continue
+            seg = segs.get(sid)
+            if seg is None or wi >= len(seg.get("words") or []):
+                raise ValueError("Palavra fora da transcrição.")
+            w = seg["words"][wi]
+            current.append({"segmentId": sid, "wordIndex": wi, "word": w["word"].strip(),
+                            "sourceStart": float(w.get("source_start", w["start"])), "role": "core"})
+    current.sort(key=lambda e: float(e.get("sourceStart", 0)))
     return save_clip(job, cid, presentation={"emphasisWords": current})
 
 
@@ -1066,7 +1085,11 @@ def set_style(job: Path, cid: str, style: dict[str, Any]) -> dict[str, Any]:
     return save_clip(job, cid, presentation=pres)
 
 
-ZOOM_DEFAULT = {"anchor": "face", "intensity": 10, "curve": "suave"}
+ZOOM_DEFAULT = {"anchor": "face", "intensity": 10, "curve": "suave", "effect": "pulso", "inMs": 250, "easing": "suave"}
+ZOOM_EFFECTS = ("pulso", "fixo", "entrada", "empurrao", "impacto")
+ZOOM_EASINGS = ("suave", "linear", "forte", "elastico")
+# Campos que um trecho marcado pode sobrescrever do zoom global.
+ZOOM_SEGMENT_KEYS = ("anchor", "x", "y", "intensity", "effect", "inMs", "easing")
 
 
 def zoom_of(clip: dict[str, Any]) -> dict[str, Any]:
@@ -1075,6 +1098,8 @@ def zoom_of(clip: dict[str, Any]) -> dict[str, Any]:
     z = dict(pres.get("zoom") or {})
     if "mode" not in z:
         z["mode"] = "cuts" if style_from_presentation(clip)["elements"].get("zoomCuts", True) else "off"
+    if "effect" not in z and z.get("curve") == "seco":
+        z["effect"] = "fixo"  # curva "seco" antiga = zoom fixo, sem animação
     return {**ZOOM_DEFAULT, **z}
 
 
@@ -1090,6 +1115,16 @@ def set_zoom(job: Path, cid: str, patch: dict[str, Any]) -> dict[str, Any]:
     for k in ("mode", "anchor", "curve"):
         if patch.get(k):
             z[k] = str(patch[k])
+    if patch.get("effect"):
+        if patch["effect"] not in ZOOM_EFFECTS:
+            raise ValueError(f"Efeito de ênfase desconhecido: {patch['effect']}")
+        z["effect"] = patch["effect"]
+    if patch.get("easing"):
+        if patch["easing"] not in ZOOM_EASINGS:
+            raise ValueError(f"Curva desconhecida: {patch['easing']}")
+        z["easing"] = patch["easing"]
+    if patch.get("inMs") is not None:
+        z["inMs"] = int(max(40, min(2000, float(patch["inMs"]))))
     for k in ("x", "y", "intensity"):
         if patch.get(k) is not None:
             z[k] = round(float(patch[k]), 1)
@@ -1111,7 +1146,7 @@ def toggle_zoom_segment(job: Path, cid: str, start: float, end: float, on: bool 
     if (not hit and on is not False) or (hit and override):
         item = {"sourceStart": round(a, 3), "sourceEnd": round(b, 3)}
         base = hit[0] if hit else {}
-        for k in ("anchor", "x", "y", "intensity"):
+        for k in ZOOM_SEGMENT_KEYS:
             v = (override or {}).get(k, base.get(k))
             if v is not None:
                 item[k] = v
@@ -1125,6 +1160,32 @@ def toggle_zoom_segment(job: Path, cid: str, start: float, end: float, on: bool 
         sf["elements"] = {**sf.get("elements", {}), "zoomCuts": False}
         pres.update(zoom={**z, "mode": "marked"}, shortformStyle=sf)
     return save_clip(job, cid, presentation=pres)
+
+
+def mark_zoom_segments(job: Path, cid: str, spans: list[tuple[float, float]], on: bool | None = None) -> dict[str, Any]:
+    """Ênfase no vídeo em vários trechos de uma vez (cada bloco contínuo de palavras selecionadas).
+
+    on=None: se todos já têm ênfase, tira de todos; senão, marca os que faltam.
+    """
+    clip = _clip(read_json(_plan_path(job)), cid)
+    segs = list((clip.get("presentation") or {}).get("zoomSegments") or [])
+    spans = [tuple(sorted((float(a), float(b)))) for a, b in spans]
+    if not spans:
+        raise ValueError("Selecione ao menos uma palavra.")
+
+    def covered(a: float, b: float) -> bool:
+        mid = (a + b) / 2
+        return any(z["sourceStart"] - 0.05 <= mid <= z["sourceEnd"] + 0.05 for z in segs)
+
+    if on is None:
+        on = not all(covered(a, b) for a, b in spans)
+    res: dict[str, Any] = {}
+    for a, b in spans:
+        if covered(a, b) != on:
+            res = toggle_zoom_segment(job, cid, a, b, on=on)
+            clip = _clip(read_json(_plan_path(job)), cid)
+            segs = list((clip.get("presentation") or {}).get("zoomSegments") or [])
+    return res or {"ok": True}
 
 
 def trim_gap(job: Path, cid: str, start: float, end: float, new_start: float, new_end: float) -> dict[str, Any]:

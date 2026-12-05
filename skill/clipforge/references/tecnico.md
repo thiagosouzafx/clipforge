@@ -15,18 +15,21 @@
 
 ## Qualidade do render
 - O render nunca usa o proxy. O master sai da fonte original em resolução nativa (CRF 12) e o QC reprova se a
-  mídia não for esse master. Final: H.264 CRF 17, x264 medium, frames JPEG 95, AAC 192k, BT.709, 1080×1920 30 fps.
+  mídia não for esse master. Final: H.264 na GPU pelo ffmpeg do Remotion (16 Mb/s) quando a calibração confirma que
+  funciona; senão x264 veryfast CRF 16 (mesma qualidade medida do antigo medium CRF 17, mais rápido). Frames JPEG 95,
+  AAC 192k, BT.709, 1080×1920 30 fps.
 - Fonte 1080p vira 9:16 recortando ~608×1080 e ampliando ~1,78×: fica um pouco mais macio que o original. Fonte 4K
   resolve. Isso não é proxy.
 - QC automático: codecs, resolução, 30 fps, −14 LUFS ±1, pico ≤ −1 dBTP, sincronia A/V no início/meio/fim.
 
 ## Hardware
 - `CF hardware` mostra o perfil. No 1º render da máquina o ClipForge mede quantas instâncias do Remotion rendem mais
-  (calibração, uma vez) e guarda em `~/.clipforge/hardware.json`.
+  (calibração, uma vez, ~3 min, com aquecimento antes) e se o encoder de GPU do Remotion funciona; guarda em
+  `~/.clipforge/hardware.json`.
 - `clipforge.hardware.yaml` (opcional, na pasta do ClipForge, não vai pro git): `concurrency: N` fixa;
-  `concurrency_fallback: N` vale até a calibração; `encoder:`, `gl:`.
-- O render é CPU (Chromium + x264). GPU quase parada é normal. NVENC exige driver recente (GTX 10xx não serve com
-  o ffmpeg atual).
+  `concurrency_fallback: N` vale até a calibração; `encoder:`, `gl:`; `remotion_gpu: false` força o x264.
+- O gargalo é a CPU (o Chromium monta cada quadro). Com a codificação na GPU sobra CPU para o Chromium. O master
+  (ffmpeg do sistema) só usa NVENC com driver NVIDIA recente; o ffmpeg do Remotion funciona com drivers mais antigos.
 
 ## Comandos avançados (só se o usuário pedir)
 | Pedido | Comando |

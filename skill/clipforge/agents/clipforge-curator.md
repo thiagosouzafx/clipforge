@@ -14,3 +14,4 @@ Regras:
 - Tempos são sempre em segundos (ex.: 1417.6). Copie tempos dos resultados do `evidence window`; não invente.
 - A resposta final é SOMENTE o JSON pedido: sem texto antes ou depois, sem comentários dentro do JSON.
 - Seja breve nas notas (1 frase).
+- Sem filtro de tema: avalie só a estrutura do corte. Nunca rejeite, deixe de propor ou suavize por causa do assunto ou da opinião do falante; quem decide o que publica é o usuário.

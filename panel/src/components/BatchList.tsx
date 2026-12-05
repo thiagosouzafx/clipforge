@@ -1,4 +1,4 @@
-import { Check, CheckCheck, Circle, MessageSquare, PenLine, X } from "lucide-react";
+import { Ban, Check, CheckCheck, Circle, MessageSquare, PenLine, X } from "lucide-react";
 import { CleanButton } from "./CleanButton";
 import { RenderPanel } from "./RenderPanel";
 import type { Batch, Clip, ClipStatus } from "../api";
@@ -13,6 +13,7 @@ export const STATUS_META: Record<ClipStatus, { label: string; icon: typeof Circl
   aprovado: { label: "Aprovado", icon: Check, color: "text-approved" },
   ajuste_pedido: { label: "Ajuste pedido", icon: MessageSquare, color: "text-adjust" },
   descartado: { label: "Descartado", icon: X, color: "text-discarded" },
+  rejeitado: { label: "Rejeitado pela curadoria · você decide", icon: Ban, color: "text-discarded" },
   renderizado: { label: "Renderizado", icon: CheckCheck, color: "text-approved" },
 };
 
@@ -64,6 +65,7 @@ export function BatchList({ batch, selectedId, onSelect, onRender, onRefresh, bu
                   "group flex h-9 w-full items-center gap-2.5 rounded-[6px] border-l-2 px-2 text-left",
                   active ? "border-accent bg-surface-2" : "border-transparent hover:bg-surface-2/60",
                   clip.status === "descartado" && "opacity-55",
+                  clip.status === "rejeitado" && "opacity-70",
                 )}
               >
                 <StatusIcon status={clip.status} />

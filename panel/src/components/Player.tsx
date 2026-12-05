@@ -106,9 +106,11 @@ export const Player = forwardRef<
     guide?: PositionGuide | null;
     /** Âncora livre do zoom: clique na prévia devolve x/y em % do quadro 9:16. */
     pickPoint?: { x?: number; y?: number; onPick: (x: number, y: number) => void } | null;
+    /** Mostra a capa (coverMode) no frame atual, com a guia da área 3:4. */
+    cover?: boolean;
   }
 >(
-  ({ props, loading, fallbackUrl, guide, pickPoint }, ref) => {
+  ({ props, loading, fallbackUrl, guide, pickPoint, cover }, ref) => {
   const player = useRef<PlayerRef>(null);
   const [frame, setFrame] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -163,7 +165,7 @@ export const Player = forwardRef<
             <RemotionPlayer
               ref={player}
               component={ShortformComposition as never}
-              inputProps={props as never}
+              inputProps={(cover ? { ...props, coverMode: true } : props) as never}
               durationInFrames={Math.max(1, total)}
               fps={FPS}
               compositionWidth={1080}
@@ -174,7 +176,12 @@ export const Player = forwardRef<
               acknowledgeRemotionLicense
             />
           ) : null}
-          {props && guide && <GuideOverlay guide={guide} />}
+          {props && guide && !cover && <GuideOverlay guide={guide} />}
+          {props && cover && (
+            <div className="pointer-events-none absolute inset-x-0 z-10 border-y-2 border-dashed border-accent/80" style={{ top: "12.5%", bottom: "12.5%" }}>
+              <span className="absolute right-2 top-1 text-[11px] text-accent">área 3:4 (grade do perfil)</span>
+            </div>
+          )}
           {props && pickPoint && (
             <div
               className="absolute inset-0 z-20 cursor-crosshair bg-bg/20"

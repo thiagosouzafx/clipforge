@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState, type MouseEvent } from "react";
 import { Pause } from "lucide-react";
 import type { Span } from "./Timeline";
 import type { ClipWords, Gap, Word, ZoomSegment } from "../api";
@@ -10,10 +10,12 @@ import { Kbd } from "./ui/kbd";
 export type TranscriptAction =
   | { kind: "edges"; start?: number; end?: number }
   | { kind: "span"; start: number; end: number; remove: boolean }
-  | { kind: "emphasis"; seg: number; wi: number }
+  | { kind: "spans"; spans: { start: number; end: number }[]; remove: boolean }
+  | { kind: "emphasis"; words: { seg: number; wi: number }[]; on: boolean }
   | { kind: "silences"; enabled: boolean; min_pause_ms: number; min_keep_ms?: number }
   | { kind: "gap"; start: number; end: number; new_start: number; new_end: number }
   | { kind: "zoomseg"; start: number; end: number }
+  | { kind: "zoomsegs"; spans: { start: number; end: number }[]; on: boolean }
   | { kind: "joins"; mode: "none" | "j" | "l"; ms: number };
 
 interface Props {
@@ -31,10 +33,15 @@ interface Props {
 const fmtS = (s: number) => `${s.toFixed(1).replace(".", ",")} s`;
 
 export function Transcript({ words, currentSec, busy, onSeek, onAction, hover, onHover, zoomSegments = [] }: Props) {
-  const [sel, setSel] = useState<[number, number] | null>(null);
+  // Seleção: conjunto de índices de palavras (Shift estende do último clique; Ctrl/Cmd soma ou tira palavras soltas).
+  const [sel, setSel] = useState<Set<number>>(new Set());
+  const [anchor, setAnchor] = useState<number | null>(null);
   const list = words?.words ?? [];
 
-  useEffect(() => setSel(null), [words?.clip_id]);
+  useEffect(() => {
+    setSel(new Set());
+    setAnchor(null);
+  }, [words?.clip_id]);
 
   // Chip de silêncio removido antes da primeira palavra que vem depois dele.
   const chipsBefore = useMemo(() => {
@@ -48,29 +55,75 @@ export function Transcript({ words, currentSec, busy, onSeek, onAction, hover, o
     return m;
   }, [words?.gaps, list]);
 
-  const selected = useMemo(() => {
-    if (!sel) return [] as Word[];
-    const [a, b] = sel[0] <= sel[1] ? sel : [sel[1], sel[0]];
-    return list.slice(a, b + 1);
-  }, [sel, list]);
+  const order = useMemo(() => [...sel].filter((i) => i < list.length).sort((a, b) => a - b), [sel, list.length]);
+  const selected = useMemo(() => order.map((i) => list[i]), [order, list]);
+  // Blocos contínuos da seleção (cada um vira um trecho de zoom ou de remoção).
+  const runs = useMemo(() => {
+    const out: Word[][] = [];
+    order.forEach((i, k) => {
+      if (k > 0 && i === order[k - 1] + 1) out[out.length - 1].push(list[i]);
+      else out.push([list[i]]);
+    });
+    return out;
+  }, [order, list]);
 
   const first = selected[0];
   const last = selected[selected.length - 1];
   const allCut = selected.length > 0 && selected.every((w) => w.state !== "in");
+  const live = selected.filter((w) => w.state === "in");
+  const allEmph = live.length > 0 && live.every((w) => w.emph);
+  const inZoom = (w: Word) =>
+    zoomSegments.some((z) => (w.start + w.end) / 2 >= z.sourceStart && (w.start + w.end) / 2 <= z.sourceEnd);
+  const allZoom = live.length > 0 && live.every(inZoom);
+  const spans = runs.map((r) => ({ start: r[0].start, end: r[r.length - 1].end }));
 
+  const clear = () => {
+    setSel(new Set());
+    setAnchor(null);
+  };
   const actions = {
     start: () => first && onAction({ kind: "edges", start: first.start }),
     end: () => last && onAction({ kind: "edges", end: last.end }),
-    emph: () => first && selected.length === 1 && onAction({ kind: "emphasis", seg: first.seg, wi: first.wi }),
-    toggle: () => first && onAction({ kind: "span", start: first.start, end: last.end, remove: !allCut }),
+    emph: () => live.length && onAction({ kind: "emphasis", words: live.map((w) => ({ seg: w.seg, wi: w.wi })), on: !allEmph }),
+    zoom: () => live.length && onAction({ kind: "zoomsegs", spans, on: !allZoom }),
+    toggle: () => first && onAction({ kind: "spans", spans, remove: !allCut }),
+  };
+
+  const pick = (i: number, w: Word, e: MouseEvent) => {
+    const add = e.ctrlKey || e.metaKey;
+    if (e.shiftKey && anchor !== null) {
+      const [a, b] = anchor <= i ? [anchor, i] : [i, anchor];
+      const next = new Set(add ? sel : []);
+      for (let k = a; k <= b; k++) next.add(k);
+      setSel(next);
+      return;
+    }
+    if (add) {
+      const next = new Set(sel);
+      if (next.has(i)) next.delete(i);
+      else next.add(i);
+      setSel(next);
+      setAnchor(i);
+      return;
+    }
+    setSel(new Set([i]));
+    setAnchor(i);
+    if (w.t !== null) onSeek(w.t);
   };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!sel || busy || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (!sel.size || busy || e.ctrlKey || e.metaKey || e.altKey) return;
       if ((e.target as HTMLElement).closest("textarea, input")) return;
       const k = e.key.toLowerCase();
-      const fn = k === "i" ? actions.start : k === "o" ? actions.end : k === "e" ? actions.emph : k === "delete" || k === "backspace" ? actions.toggle : k === "escape" ? () => setSel(null) : null;
+      const fn =
+        k === "i" ? actions.start
+        : k === "o" ? actions.end
+        : k === "e" ? actions.emph
+        : k === "z" ? actions.zoom
+        : k === "delete" || k === "backspace" ? actions.toggle
+        : k === "escape" ? clear
+        : null;
       if (fn) {
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -91,16 +144,30 @@ export function Transcript({ words, currentSec, busy, onSeek, onAction, hover, o
         {selected.length ? (
           <>
             <span className="mr-1 text-[12px] text-muted tabular-nums">
-              {selected.length} palavra{selected.length > 1 ? "s" : ""} · {fmtTime(first.start, false)}
+              {selected.length} palavra{selected.length > 1 ? "s" : ""}
+              {runs.length > 1 ? ` em ${runs.length} trechos` : ` · ${fmtTime(first.start, false)}`}
             </span>
-            <Button size="sm" disabled={busy} onClick={actions.start}>
+            <Button size="sm" disabled={busy || runs.length > 1} onClick={actions.start} title="Novo início do corte nesta palavra">
               Início aqui <Kbd>I</Kbd>
             </Button>
-            <Button size="sm" disabled={busy} onClick={actions.end}>
+            <Button size="sm" disabled={busy || runs.length > 1} onClick={actions.end} title="Novo fim do corte nesta palavra">
               Fim aqui <Kbd>O</Kbd>
             </Button>
-            <Button size="sm" disabled={busy || selected.length !== 1 || first.state !== "in"} onClick={actions.emph}>
-              {first.emph && selected.length === 1 ? "Tirar ênfase" : "Ênfase"} <Kbd>E</Kbd>
+            <Button
+              size="sm"
+              disabled={busy || !live.length}
+              onClick={actions.emph}
+              title="Destaque na legenda em todas as palavras selecionadas"
+            >
+              {allEmph ? "Tirar ênfase" : "Ênfase"} <Kbd>E</Kbd>
+            </Button>
+            <Button
+              size="sm"
+              disabled={busy || !live.length}
+              onClick={actions.zoom}
+              title="Ênfase no vídeo (zoom) em cada trecho selecionado; o efeito se escolhe em Zoom no inspector"
+            >
+              {allZoom ? "Tirar zoom" : "Zoom"} <Kbd>Z</Kbd>
             </Button>
             <Button size="sm" disabled={busy || selected.every((w) => w.state === "out")} onClick={actions.toggle}>
               {allCut ? "Restaurar" : "Remover"} <Kbd>Del</Kbd>
@@ -108,7 +175,7 @@ export function Transcript({ words, currentSec, busy, onSeek, onAction, hover, o
           </>
         ) : (
           <span className="text-[12px] text-muted">
-            Clique numa palavra para tocar dali; Shift+clique seleciona um trecho.
+            Clique numa palavra para tocar dali; Shift+clique seleciona um trecho; Ctrl+clique soma palavras soltas.
           </span>
         )}
         <span className="ml-auto flex items-center gap-3 text-[11px] text-muted">
@@ -125,7 +192,7 @@ export function Transcript({ words, currentSec, busy, onSeek, onAction, hover, o
       </div>
       <div className={cn("min-h-0 flex-1 overflow-y-auto px-4 py-2 leading-7", busy && "opacity-60")}>
         {list.map((w, i) => {
-          const isSel = sel && i >= Math.min(...sel) && i <= Math.max(...sel);
+          const isSel = sel.has(i);
           const playing = w.t !== null && currentSec >= w.t && currentSec < w.t + (w.end - w.start);
           const hovered = hover && w.end > hover.start + 0.01 && w.start < hover.end - 0.01;
           const manual = w.state === "cut" && w.cut === "manual";
@@ -149,13 +216,8 @@ export function Transcript({ words, currentSec, busy, onSeek, onAction, hover, o
                 </button>
               ))}
               <button
-                onClick={(e) => {
-                  if (e.shiftKey && sel) setSel([sel[0], i]);
-                  else {
-                    setSel([i, i]);
-                    if (w.t !== null) onSeek(w.t);
-                  }
-                }}
+                onClick={(e) => pick(i, w, e)}
+                onMouseDown={(e) => e.shiftKey && e.preventDefault()}
                 onMouseEnter={() => onHover({ start: w.start, end: w.end })}
                 onMouseLeave={() => onHover(null)}
                 className={cn(
@@ -166,7 +228,7 @@ export function Transcript({ words, currentSec, busy, onSeek, onAction, hover, o
                   w.state === "out" && "text-muted/50 hover:text-muted",
                   w.emph && w.state === "in" && "font-semibold underline decoration-fg/60 underline-offset-4",
                   w.state === "in" &&
-                    zoomSegments.some((z) => (w.start + w.end) / 2 >= z.sourceStart && (w.start + w.end) / 2 <= z.sourceEnd) &&
+                    inZoom(w) &&
                     "shadow-[inset_0_-2px_0_rgba(245,165,36,0.7)]",
                   playing && "bg-surface-2",
                   hovered && !isSel && "bg-accent/10",

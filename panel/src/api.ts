@@ -1,4 +1,4 @@
-export type ClipStatus = "pendente" | "editado" | "aprovado" | "ajuste_pedido" | "descartado" | "renderizado";
+export type ClipStatus = "pendente" | "editado" | "aprovado" | "ajuste_pedido" | "descartado" | "rejeitado" | "renderizado";
 
 export interface StyleOption {
   id: string;
@@ -144,7 +144,14 @@ export interface ZoomCfg {
   y?: number;
   intensity: number;
   curve: "seco" | "suave";
+  /** Efeito da ênfase no vídeo. */
+  effect?: ZoomEffect;
+  /** Duração da entrada animada (ms). */
+  inMs?: number;
+  easing?: ZoomEasing;
 }
+export type ZoomEffect = "pulso" | "fixo" | "entrada" | "empurrao" | "impacto";
+export type ZoomEasing = "suave" | "linear" | "forte" | "elastico";
 export interface ZoomSegment {
   sourceStart: number;
   sourceEnd: number;

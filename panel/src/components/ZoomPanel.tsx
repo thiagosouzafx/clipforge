@@ -1,5 +1,6 @@
+import { isOut } from "../lib";
 import { useEffect, useState } from "react";
-import type { Clip, ZoomAnchor, ZoomCfg, ZoomMode } from "../api";
+import type { Clip, ZoomAnchor, ZoomCfg, ZoomEasing, ZoomEffect, ZoomMode } from "../api";
 import { cn } from "../lib";
 import { Row, Segmented, Slider } from "./TextPanel";
 
@@ -13,6 +14,21 @@ const MODES: { id: ZoomMode; label: string; title: string }[] = [
   { id: "off", label: "Desligado", title: "Sem punch-in" },
   { id: "cuts", label: "Todas as emendas", title: "Punch-in alternado em cada emenda (o comportamento antigo)" },
   { id: "marked", label: "Só marcados", title: "Só nos trechos marcados como ênfase na linha do tempo (tecla Z)" },
+];
+
+const EFFECTS: { id: ZoomEffect; label: string; title: string }[] = [
+  { id: "pulso", label: "Pulso", title: "Aproxima animado e volta animado no fim do trecho" },
+  { id: "fixo", label: "Fixo", title: "Corte seco para o zoom e de volta, sem animação" },
+  { id: "entrada", label: "Entrada", title: "Só a entrada é animada; a saída é seca" },
+  { id: "empurrao", label: "Empurrão", title: "Aproximação lenta e contínua durante o trecho inteiro (dramático)" },
+  { id: "impacto", label: "Impacto", title: "Punch rápido que passa um pouco do ponto, com um tremor curto (punchline)" },
+];
+
+const EASINGS: { id: ZoomEasing; label: string; title: string }[] = [
+  { id: "suave", label: "Suave", title: "Começa rápido e desacelera (ease-out)" },
+  { id: "linear", label: "Linear", title: "Velocidade constante" },
+  { id: "forte", label: "Forte", title: "Arranque bem rápido e assenta devagar (ease-out expo)" },
+  { id: "elastico", label: "Elástico", title: "Passa um pouco do ponto e volta" },
 ];
 
 const ANCHORS: { id: ZoomAnchor; label: string; title: string }[] = [
@@ -37,7 +53,11 @@ export function ZoomPanel({
   const z: ZoomCfg = clip.zoom ?? { mode: "cuts", anchor: "face", intensity: 10, curve: "suave" };
   const [inten, setInten] = useState(z.intensity);
   useEffect(() => setInten(z.intensity), [clip.id, z.intensity]);
-  const locked = busy || clip.status === "descartado" || clip.status === "renderizado";
+  const effect: ZoomEffect = z.effect ?? (z.curve === "seco" ? "fixo" : "pulso");
+  const animated = effect !== "fixo";
+  const [inMs, setInMs] = useState(z.inMs ?? 250);
+  useEffect(() => setInMs(z.inMs ?? 250), [clip.id, z.inMs]);
+  const locked = busy || isOut(clip.status) || clip.status === "renderizado";
   const marked = clip.zoom_segments?.length ?? 0;
   return (
     <div className="space-y-2.5 px-4 pb-5">
@@ -83,17 +103,34 @@ export function ZoomPanel({
             onChange={setInten}
             onCommit={() => inten !== z.intensity && handlers.onZoom({ intensity: inten })}
           />
-          <Row label="Curva">
-            <Segmented
-              value={z.curve}
-              options={[
-                { id: "suave", label: "Suave", title: "Rampa curta de entrada e saída" },
-                { id: "seco", label: "Seco", title: "Punch-in instantâneo" },
-              ]}
-              disabled={locked}
-              onChange={(curve) => handlers.onZoom({ curve })}
-            />
-          </Row>
+          <div className="text-[12px] text-muted">Efeito da ênfase</div>
+          <Segmented value={effect} options={EFFECTS} disabled={locked} onChange={(effect) => handlers.onZoom({ effect })} />
+          <p className="text-[12px] text-muted">{EFFECTS.find((e) => e.id === effect)?.title}</p>
+          {animated && (
+            <>
+              <Slider
+                label={effect === "empurrao" ? "Duração mínima" : "Entrada"}
+                value={inMs}
+                min={60}
+                max={1500}
+                step={20}
+                fmt={(v) => `${v} ms`}
+                disabled={locked}
+                onChange={setInMs}
+                onCommit={() => inMs !== (z.inMs ?? 250) && handlers.onZoom({ inMs })}
+              />
+              {effect !== "empurrao" && effect !== "impacto" && (
+                <Row label="Curva">
+                  <Segmented
+                    value={z.easing ?? "suave"}
+                    options={EASINGS}
+                    disabled={locked}
+                    onChange={(easing) => handlers.onZoom({ easing })}
+                  />
+                </Row>
+              )}
+            </>
+          )}
         </>
       )}
     </div>

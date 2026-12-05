@@ -162,12 +162,19 @@ def run(cmd: list[str], log: Path) -> None:
         raise RuntimeError(f"Falhou ({result.returncode}): {' '.join(cmd[2:4])}. Veja o final de {log.as_posix()}")
 
 
+def user_restored(clip: dict) -> bool:
+    """Corte que a curadoria rejeitou e o usuário trouxe de volta no painel: B/C não votam de novo."""
+    return clip.get("status") != "withdrawn" and any(r.get("status") == "rejeitar" for r in clip.get("reviews", []))
+
+
 def review_step(job: Path, clips: list[dict]) -> tuple[str, list[dict], dict]:
     """Sub-passo da revisão: B, depois C, depois criativo. Devolve (papel, cortes, notas/erros)."""
     active = [c for c in clips if c.get("curation_status") not in ("passed", "rejected")]
     for role in ("B", "C"):
         need, notes = [], {}
         for c in active:
+            if user_restored(c):
+                continue
             revs = {r["role"]: r for r in c.get("reviews", [])}
             if role == "C" and (revs.get("B") or {}).get("status") != "passa":
                 continue
@@ -179,7 +186,8 @@ def review_step(job: Path, clips: list[dict]) -> tuple[str, list[dict], dict]:
         if need:
             return role, need, notes
     errs = validate(job)["errors"]
-    need = [c for c in active if any(r["role"] == "C" and r["status"] == "passa" for r in c.get("reviews", []))]
+    need = [c for c in active if any(r["role"] == "C" and r["status"] == "passa" for r in c.get("reviews", []))
+            or user_restored(c)]
     from clipforge.jobpaths import work
 
     tried = [c["id"] for c in need if c.get("social_copy") or (c.get("presentation") or {}).get("openingHook")]

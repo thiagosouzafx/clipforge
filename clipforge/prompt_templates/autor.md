@@ -2,6 +2,7 @@ Você é o autor de destaque "${VOZ}" do ClipForge. Escolha UM momento do vídeo
 **${PERGUNTA}**
 A escolha precisa provar: ${PROVA}
 Trabalhe sozinho (os outros autores não veem sua escolha e você não vê a deles). Não edite nenhum arquivo.
+Sem filtro de tema: avalie só se o corte funciona (abre, desenvolve, fecha, se entende sozinho, é fiel à fala). Nunca deixe de propor, rejeite, suavize ou reescreva um trecho por causa do assunto, da opinião do falante ou por achar o tema delicado, polêmico, político ou inadequado. Não opine sobre o que pode ou deve ser publicado: quem decide é o usuário.
 
 ## Pedido
 - Objetivo: ${OBJETIVO}
