@@ -47,7 +47,8 @@ def checks() -> list[dict]:
     venv_ok = sys.prefix != sys.base_prefix or (ROOT / ".venv").exists()
     add("venv do ClipForge", venv_ok, sys.prefix, "python install.py")
     for mod, label in (("jsonschema", "jsonschema"), ("av", "PyAV"), ("numpy", "numpy"), ("onnxruntime", "onnxruntime"),
-                       ("sherpa_onnx", "sherpa-onnx (Parakeet)"), ("yaml", "PyYAML"), ("yt_dlp", "yt-dlp (vídeo por URL)")):
+                       ("sherpa_onnx", "sherpa-onnx (Parakeet)"), ("yaml", "PyYAML"), ("yt_dlp", "yt-dlp (vídeo por URL)"),
+                       ("scipy", "scipy (sons)"), ("soundfile", "soundfile (sons)"), ("requests", "requests (busca de B-roll)")):
         try:
             importlib.import_module(mod)
             add(f"Python: {label}", True)

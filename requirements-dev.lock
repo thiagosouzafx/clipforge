@@ -4,3 +4,6 @@
 #   pip install -r requirements-dev.lock
 
 -r requirements.lock
+iniconfig==2.3.1
+pluggy==1.7.0
+pytest==9.2.0

@@ -1,5 +1,6 @@
 # Ambiente e dependências (o install.py recria)
 .venv/
+.venv.incompleta-*/
 node_modules/
 .remotion/
 __pycache__/

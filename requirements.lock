@@ -6,6 +6,9 @@
 anyio==4.15.1
 attrs==26.1.0
 av==19.0.2
+certifi==2026.11.20
+cffi==2.1.1
+charset-normalizer==3.5.3
 click==8.5.0
 colorama==0.4.6
 ctranslate2==4.8.4
@@ -19,19 +22,24 @@ httpcore2==2.16.0
 httpx2==2.16.0
 huggingface_hub==2.3.0
 idna==3.20
-jsonschema==4.26.0
 jsonschema-specifications==2025.9.1
+jsonschema==4.26.0
 numpy==2.5.4
 onnxruntime==1.31.1
 packaging==26.3
 protobuf==7.36.2
+pycparser==3.12
 PyYAML==6.0.3
 referencing==0.37.0
+requests==2.34.2
 rpds-py==2026.9.1
+scipy==1.18.1
+soundfile==0.14.0
 tokenizers==0.23.3
 tqdm==4.70.1
 truststore==0.10.5
 typing_extensions==4.16.0
+urllib3==2.8.0
 yt-dlp==2026.11.23
 # Parakeet: no Windows usa o build CUDA 11.8 do k2-fsa (roda em CPU também; CUDA 12 não tem kernels p/ GPUs Pascal).
 --find-links https://k2-fsa.github.io/sherpa/onnx/cuda.html

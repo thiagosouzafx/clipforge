@@ -84,24 +84,33 @@ def system_requirements() -> bool:
     return good
 
 
+def _is_link(p: Path) -> bool:
+    return p.is_symlink() or (hasattr(p, "is_junction") and p.is_junction())
+
+
+def _unlink(p: Path) -> None:
+    p.unlink() if p.is_symlink() else os.rmdir(p)  # junction: rmdir remove só o atalho, não o destino
+
+
 def _drop_broken_links() -> None:
-    """.venv/models/weights podem ser atalhos para uma instalação antiga que sumiu: remove só o atalho."""
+    """.venv/models/weights podem ser atalhos para uma instalação antiga que sumiu: remove só o atalho.
+    Uma .venv sem pyvenv.cfg (incompleta) é renomeada e recriada."""
     for name in (".venv", "models", "weights"):
         p = ROOT / name
-        if p.is_symlink() and not p.exists():
-            p.unlink()
+        if _is_link(p) and (not p.exists() or (name == ".venv" and not (p / "pyvenv.cfg").is_file())):
+            _unlink(p)
             print(f"   (atalho quebrado removido: {p})")
-    cfg = ROOT / ".venv" / "pyvenv.cfg"
-    if (ROOT / ".venv").exists() and not cfg.is_file():
-        print(f"   AVISO: {ROOT / '.venv'} está incompleta (sem pyvenv.cfg). Apague essa pasta e rode de novo.")
+    venv = ROOT / ".venv"
+    if venv.exists() and not (venv / "pyvenv.cfg").is_file():
+        import time
+        bad = ROOT / f".venv.incompleta-{time.strftime('%Y%m%d-%H%M%S')}"
+        venv.rename(bad)
+        print(f"   (.venv incompleta renomeada para {bad.name}; pode apagar)")
 
 
 def python_env() -> bool:
     step(2, "Ambiente Python (.venv + requirements.lock)")
     _drop_broken_links()
-    if (ROOT / ".venv").is_symlink() and not (ROOT / ".venv" / "pyvenv.cfg").is_file():
-        (ROOT / ".venv").unlink()
-        print("   (atalho .venv para uma venv incompleta removido)")
     if not VENV_PY.exists():
         if run([sys.executable, "-m", "venv", ROOT / ".venv"]):
             fail("não consegui criar a .venv", "confira a instalação do Python")
