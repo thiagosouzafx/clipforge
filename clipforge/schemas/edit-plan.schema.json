@@ -1052,6 +1052,30 @@
                     "seco",
                     "suave"
                   ]
+                },
+                "effect": {
+                  "type": "string",
+                  "enum": [
+                    "pulso",
+                    "fixo",
+                    "entrada",
+                    "empurrao",
+                    "impacto"
+                  ]
+                },
+                "inMs": {
+                  "type": "integer",
+                  "minimum": 40,
+                  "maximum": 2000
+                },
+                "easing": {
+                  "type": "string",
+                  "enum": [
+                    "suave",
+                    "linear",
+                    "forte",
+                    "elastico"
+                  ]
                 }
               }
             },
@@ -1097,6 +1121,30 @@
                     "type": "number",
                     "minimum": 2,
                     "maximum": 40
+                  },
+                  "effect": {
+                    "type": "string",
+                    "enum": [
+                      "pulso",
+                      "fixo",
+                      "entrada",
+                      "empurrao",
+                      "impacto"
+                    ]
+                  },
+                  "inMs": {
+                    "type": "integer",
+                    "minimum": 40,
+                    "maximum": 2000
+                  },
+                  "easing": {
+                    "type": "string",
+                    "enum": [
+                      "suave",
+                      "linear",
+                      "forte",
+                      "elastico"
+                    ]
                   }
                 }
               }

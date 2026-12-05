@@ -443,7 +443,7 @@ export function App() {
 
       <BatchList batch={batch} selectedId={clip.id} onSelect={(c) => setSelectedId(c.id)} onRender={renderApproved} onRefresh={() => void load()} busy={busy} />
 
-      <main className="grid min-h-0 grid-rows-[minmax(0,1fr)_auto_minmax(150px,28%)] bg-bg">
+      <main className="grid min-h-0 min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)_auto_minmax(150px,28%)] bg-bg">
         <Player
           ref={player}
           props={props}

@@ -76,3 +76,15 @@ def test_cover_frame_defaults_and_bounds():
     assert cover_frame({"coverFrame": 560}, 54.6) == 560
     assert cover_frame({}, 54.6) == 45
     assert cover_frame({"coverFrame": 99999}, 10.0) == 299
+
+
+def test_schema_accepts_zoom_effects(tmp_path):
+    job = make_job(tmp_path)
+    curate.init(job, [{"title": "Esperança que volta", "start": 10.0, "end": 60.0, "central_idea": "esperança",
+                       "reviewer_id": "a1"}], snap=False)
+    plan = json.loads((job / "edit-plan.json").read_text(encoding="utf-8"))
+    look = {"effect": "entrada", "inMs": 300, "easing": "elastico"}
+    plan["clips"][0].setdefault("presentation", {}).update(
+        zoom={"mode": "marked", "anchor": "face", "intensity": 12, "curve": "suave", **look},
+        zoomSegments=[{"sourceStart": 12.0, "sourceEnd": 14.0, "effect": "impacto"}])
+    Gatekeeper().validator.validate(plan)

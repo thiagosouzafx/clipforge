@@ -355,7 +355,7 @@ export function Timeline({ words, wave, busy, getFrame, onSeek, onAction, hover,
   const de = drag?.edge === "end" ? drag.t : e;
 
   return (
-    <div ref={root} className="flex flex-col border-t border-border bg-surface">
+    <div ref={root} className="flex min-w-0 flex-col border-t border-border bg-surface">
       <div className="flex min-h-8 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-1 text-[12px]">
         <div className="flex h-6 overflow-hidden rounded-[6px] border border-border">
           {(["fonte", "resultado"] as const).map((m, i) => (
@@ -535,7 +535,7 @@ export function Timeline({ words, wave, busy, getFrame, onSeek, onAction, hover,
 
       <div
         ref={scroller}
-        className={cn("relative mx-4 mb-2 h-14 overflow-x-auto overflow-y-hidden rounded-[6px] border border-border bg-bg", busy && "opacity-70")}
+        className={cn("relative mx-4 mb-2 h-14 min-w-0 overflow-x-auto overflow-y-hidden rounded-[6px] border border-border bg-bg", busy && "opacity-70")}
         onScroll={(ev) => setScrollX((ev.currentTarget as HTMLDivElement).scrollLeft)}
         onPointerMove={(ev) => moveGapDrag(ev) || moveDrag(ev)}
         onPointerUp={() => endGapDrag() || endDrag()}
