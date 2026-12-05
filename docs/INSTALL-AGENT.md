@@ -24,8 +24,10 @@ Pasta sem espaços. Padrão: Windows `C:/clipforge`, macOS/Linux `~/clipforge`.
 ```
 git clone https://github.com/thiagosouzafx/clipforge.git C:/clipforge
 ```
-Se a pasta já existir com o ClipForge, não clone: vá para o passo 5 (atualizar).
-Repositório privado: antes do clone, `gh auth login` e `gh auth setup-git` **[usuário]** (instale o gh com `winget install --id GitHub.cli -e` / `brew install gh`). Ou use `gh repo clone thiagosouzafx/clipforge C:/clipforge`.
+Se o clone pedir login (repositório privado): instale o GitHub CLI (`winget install --id GitHub.cli -e` /
+`brew install gh`), rode `gh auth login` **[usuário]** e clone com
+`gh repo clone thiagosouzafx/clipforge C:/clipforge`.
+Se a pasta já existir com o ClipForge, não clone: vá para "Atualizar depois".
 
 ## 3. Instalar
 ```

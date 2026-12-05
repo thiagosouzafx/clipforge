@@ -70,10 +70,17 @@ def panel(args: list[str]) -> int:
     ap.add_argument("--restart", action="store_true", help="encerra o painel atual nesta porta e abre de novo")
     a = ap.parse_args(args)
     job = a.job_dir.resolve()
+    if not a.restart:
+        # reaproveita um painel deste job; se a porta serve outro job, usa a próxima porta livre
+        for port in range(a.port, a.port + 20):
+            if not _port_open(port):
+                a.port = port
+                break
+            if _served_job(port) == job.name:
+                print(json.dumps({"ok": True, "url": f"http://localhost:{port}/",
+                                  "note": "painel deste job já estava aberto"}, ensure_ascii=False))
+                return 0
     url = f"http://localhost:{a.port}/"
-    if _port_open(a.port) and not a.restart:
-        print(json.dumps({"ok": True, "url": url, "note": "painel já estava aberto nesta porta"}, ensure_ascii=False))
-        return 0
     if a.restart and _port_open(a.port):
         _kill_port(a.port)
     logs = work(job, "logs")
@@ -93,6 +100,16 @@ def panel(args: list[str]) -> int:
     print(json.dumps({"ok": False, "error": f"painel não abriu; veja {logs / 'review_panel.err.log'}"},
                      ensure_ascii=False))
     return 1
+
+
+def _served_job(port: int) -> str | None:
+    import urllib.request
+
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/batch", timeout=3) as r:
+            return json.loads(r.read().decode("utf-8")).get("job")
+    except Exception:
+        return None
 
 
 def _kill_port(port: int) -> None:
