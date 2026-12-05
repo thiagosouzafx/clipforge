@@ -215,7 +215,9 @@ def install_skill() -> list[str]:
     # Claude Code (instala sempre: é o harness principal)
     targets.append(("Claude Code", home / ".claude" / "skills" / "clipforge"))
     if (home / ".codex").is_dir():
-        targets.append(("Codex", home / ".codex" / "skills" / "clipforge"))
+        # Codex atual lê ~/.agents/skills; versões antigas, ~/.codex/skills (mesma cópia nas duas)
+        targets.append(("Codex", home / ".agents" / "skills" / "clipforge"))
+        targets.append(("Codex (legado)", home / ".codex" / "skills" / "clipforge"))
     if (home / ".gemini").is_dir():
         targets.append(("Antigravity", home / ".gemini" / "config" / "skills" / "clipforge"))
         if (home / ".gemini" / "antigravity" / "skills").is_dir():
@@ -232,6 +234,12 @@ def install_skill() -> list[str]:
         adst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(agent, adst)
         ok(f"subagente curador: {adst}")
+    toml = SKILL_SRC / "agents" / "clipforge-curator.toml"
+    if toml.is_file() and (home / ".codex").is_dir():
+        tdst = home / ".codex" / "agents" / "clipforge-curator.toml"
+        tdst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(toml, tdst)
+        ok(f"subagente curador (Codex): {tdst}")
     print(f"   Outros harnesses: aponte para {SKILL_SRC / 'SKILL.md'} (troque o marcador CLIPFORGE entre chaves duplas por {LAUNCHER.as_posix()}).")
     return done
 

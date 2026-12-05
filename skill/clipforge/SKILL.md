@@ -54,8 +54,10 @@ Para cada item de `subagents`:
 1. Leia o arquivo `prompt` (com a sua ferramenta de ler arquivos) e cole **o texto inteiro** como prompt do subagente.
    Não resuma, não acrescente. (O subagente não precisa abrir esse arquivo: ele recebe o texto.)
 2. Claude Code: ferramenta Agent com `subagent_type: "clipforge-curator"`.
-   Codex, Antigravity e outros: um subagente/thread novo, sem o histórico desta conversa, no modelo mais barato
-   disponível. Sem subagentes: faça você mesmo, um papel por vez, sem reler o que outros papéis responderam.
+   Codex: peça um subagente do tipo `clipforge-curator` (um por item; vários itens = em paralelo) com esse texto.
+   Antigravity e outros: um subagente/thread novo, sem o histórico desta conversa, no modelo mais barato disponível.
+   Sem subagentes: faça você mesmo, um papel por vez. Antes de cada papel, esqueça o que outros papéis
+   responderam: use só o texto do prompt daquele papel.
 3. Grave a resposta do subagente **como veio** no arquivo `salvar_resposta_em` (os comandos aceitam cerca ```json e
    texto em volta). Não conserte nem complete o JSON você mesmo.
 4. Quando todos responderem, rode `then`.

@@ -66,5 +66,5 @@ python install.py --update
 1. Confere Python, ffmpeg e Node. 2. Cria `.venv` e instala `requirements.lock`. 3. `npm ci`, Chromium do
 Remotion, build do painel. 4. Baixa os modelos (transcrição Parakeet, recorte RVM; o tracking YOLO vem no repositório).
 5. Grava `clipforge.local.json` (pasta dos jobs). 6. Copia a skill para `~/.claude/skills/clipforge` (+ subagente em
-`~/.claude/agents/`), `~/.codex/skills/clipforge` e `~/.gemini/config/skills/clipforge` (quando existem), trocando o
+`~/.claude/agents/`), `~/.agents/skills/clipforge` + `~/.codex/skills/clipforge` (Codex, com o subagente em `~/.codex/agents/`) e `~/.gemini/config/skills/clipforge` (quando existem), trocando o
 marcador pelo caminho do launcher desta máquina. 7. Roda o `doctor`.
