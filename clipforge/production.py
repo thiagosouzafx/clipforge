@@ -232,6 +232,22 @@ def is_transient_failure(error: Exception) -> bool:
     return "extrator de quadros" in text or any(t in text for t in _TRANSIENT)
 
 
+def archive_delivery(dest: Path, old: Path) -> None:
+    """Só uma entrega visível: a anterior vai para _trabalho/entregas-antigas (nada é apagado).
+
+    Move arquivo por arquivo e mantém a pasta entrega/: o Explorer aberto nela trava o rename da pasta no Windows,
+    mas não o dos arquivos. Arquivo preso (aberto num player) é copiado para o arquivo antigo e fica onde está."""
+    if not dest.is_dir() or not any(dest.iterdir()):
+        return
+    old.mkdir(parents=True, exist_ok=True)
+    for item in list(dest.iterdir()):
+        try:
+            shutil.move(str(item), str(old / item.name))
+        except OSError:
+            if item.is_file() and not (old / item.name).exists():
+                shutil.copy2(item, old / item.name)
+
+
 def logged_run(command, workspace, log):
     with Path(log).open("a", encoding="utf-8") as output:
         result = subprocess.run(command, cwd=workspace, stdout=output, stderr=subprocess.STDOUT)
@@ -1019,14 +1035,17 @@ def run_batch(plan_path, spec_path, workspace, execute=False, bind=False, browse
             ids = [c["id"] for c in delivered]
             revision = digest([(c["id"], c["render_path"], c["title"], c["social_copy"]) for c in delivered])[:12]
             dest = jobpaths.delivery(plan_path.parent)
-            if dest.is_dir() and any(dest.iterdir()):
-                # Só uma entrega visível: a anterior vai para _trabalho/entregas-antigas (nada é apagado).
-                old = work(plan_path.parent, "entregas-antigas") / f"entrega-{time.strftime('%Y%m%d-%H%M%S')}"
-                old.parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(str(dest), str(old))
-            delivery = organize_delivery(plan_path, dest, clip_ids=ids,
-                                         manifest_dir=work(plan_path.parent, "render") / f"entrega-{revision}")
-            result.update(delivery=delivery["directory"], publication=delivery["publication"])
+            try:
+                archive_delivery(dest, work(plan_path.parent, "entregas-antigas") / f"entrega-{time.strftime('%Y%m%d-%H%M%S')}")
+                delivery = organize_delivery(plan_path, dest, clip_ids=ids,
+                                             manifest_dir=work(plan_path.parent, "render") / f"entrega-{revision}")
+                result.update(delivery=delivery["directory"], publication=delivery["publication"])
+            except OSError as error:
+                # Os renders estão prontos e no cache; só a montagem da pasta falhou. "Tentar de novo" refaz em segundos.
+                result.update(status="failed", error=(
+                    f"Os {len(ids)} cortes renderizaram, mas não consegui montar a pasta entrega: "
+                    f"{Path(getattr(error, 'filename', '') or dest).name} está aberto em outro programa. "
+                    "Feche o player e clique em Tentar de novo (não renderiza de novo)."))
         if progress:
             progress.finish("concluído" if not failed else "falhou", delivery=result.get("delivery"))
     return result

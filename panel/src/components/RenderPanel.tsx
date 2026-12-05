@@ -1,4 +1,4 @@
-import { FolderOpen, Loader2, Play, Square } from "lucide-react";
+import { FolderOpen, Loader2, Play, RotateCcw, Square } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { RenderStatus } from "../api";
 import { api } from "../api";
@@ -25,6 +25,7 @@ export function RenderPanel({ initial, onFinished }: { initial: RenderStatus | n
   const [st, setSt] = useState<RenderStatus | null>(initial);
   const [tick, setTick] = useState(0);
   const [cancelling, setCancelling] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   useEffect(() => setSt(initial), [initial]);
   // Ref: o pai re-renderiza a cada 150 ms (playhead); a função muda e não pode reiniciar o polling.
   const finished = useRef(onFinished);
@@ -54,6 +55,17 @@ export function RenderPanel({ initial, onFinished }: { initial: RenderStatus | n
   if (!st) return null;
   const p = st.progress;
   const outputs = st.outputs ?? [];
+
+  const retry = async () => {
+    setRetrying(true);
+    try {
+      setSt(await api.renderApproved());
+    } catch (e) {
+      setSt({ ...st, error: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setRetrying(false);
+    }
+  };
 
   const cancel = async () => {
     if (!window.confirm("Cancelar o render? Os cortes já prontos ficam na pasta de entrega.")) return;
@@ -117,6 +129,12 @@ export function RenderPanel({ initial, onFinished }: { initial: RenderStatus | n
               ? `Render concluído: ${st.done}/${st.total}${p ? ` em ${fmtEta(p.elapsed_s)}` : ""}.`
               : `Render falhou${st.failed.length ? ` em ${st.failed.join(", ")}` : ""}: ${st.error ?? "motivo no render-approved.log"}`}
         </p>
+      )}
+      {!running && st.finished_at && !st.cancelled && st.returncode !== 0 && (
+        <Button className="w-full" disabled={retrying} onClick={retry}
+          title="Cortes já renderizados vêm do cache: só o que falhou é feito de novo.">
+          <RotateCcw className="size-3.5" /> {retrying ? "Recomeçando…" : "Tentar de novo"}
+        </Button>
       )}
       {!running && st.clip_errors && Object.keys(st.clip_errors).length > 0 && (
         <ul className="space-y-0.5 text-[11px] text-discarded">

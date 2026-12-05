@@ -43,3 +43,17 @@ def test_render_progress_file(tmp_path: Path):
     prog.finish("entrega")
     data = json.loads((tmp_path / "_trabalho" / "render" / "render-progress.json").read_text(encoding="utf-8"))
     assert data["finished"] and data["done"] == ["a"]
+
+
+def test_archive_delivery_keeps_folder_open_in_explorer(tmp_path):
+    from clipforge.production import archive_delivery
+    dest = tmp_path / "entrega"
+    dest.mkdir()
+    (dest / "01 - Corte.mp4").write_bytes(b"v1")
+    (dest / "textos-para-postagem.txt").write_text("x", encoding="utf-8")
+    old = tmp_path / "_trabalho" / "entregas-antigas" / "entrega-1"
+    archive_delivery(dest, old)
+    assert dest.is_dir() and not any(dest.iterdir())  # a pasta fica (o Explorer pode estar nela)
+    assert (old / "01 - Corte.mp4").read_bytes() == b"v1" and (old / "textos-para-postagem.txt").is_file()
+    archive_delivery(dest, tmp_path / "nada")  # entrega vazia: não cria arquivo antigo
+    assert not (tmp_path / "nada").exists()

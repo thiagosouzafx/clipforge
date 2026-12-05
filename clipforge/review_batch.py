@@ -238,9 +238,13 @@ class BatchRenderer:
             if self._proc and self._proc.poll() is None:
                 return self.status()
             plan = read_json(self.service.plan_path)
-            self._clips = [c["id"] for c in plan.get("clips", [])
-                           if c.get("status") != "withdrawn" and c.get("human_decision") == "approved"
-                           and c.get("render_status") != "passed"]
+            approved = [c for c in plan.get("clips", [])
+                        if c.get("status") != "withdrawn" and c.get("human_decision") == "approved"]
+            self._clips = [c["id"] for c in approved if c.get("render_status") != "passed"]
+            if not self._clips:
+                # "Tentar de novo" depois de uma falha só na montagem da entrega: tudo está no cache, então refaz
+                # a pasta entrega/ em segundos sem renderizar nada.
+                self._clips = [c["id"] for c in approved if c.get("render_status") == "passed"]
             if not self._clips:
                 raise ValueError("Nenhum corte aprovado aguardando render.")
             from .production import validate_highlights

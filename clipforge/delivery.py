@@ -28,9 +28,9 @@ def delivery_filename(clip):
 
 def link_or_copy(source, target):
     if target.exists():
-        if file_sha256(source) != file_sha256(target):
-            raise ValueError(f"Arquivo de entrega existente diverge do render: {target.name}")
-        return 'existing'
+        if file_sha256(source) == file_sha256(target):
+            return 'existing'
+        target.unlink()  # versão antiga (já arquivada); se estiver aberta num player, o OSError sobe com o nome
     try:
         os.link(source, target)
         return 'hardlink'
