@@ -28,6 +28,20 @@ class TestAlternateZoom(unittest.TestCase):
         clip["presentation"]["zoom"]["mode"] = "off"
         self.assertEqual(build_shortform_edit_data(clip, edl, [], {"elements": {}})["zoomCuts"], [])
 
+    def test_alternate_zoom_follows_the_picture_cut_on_j_cut(self):
+        # Emenda J de 300 ms: o áudio emenda em 4,0 s e 9,0 s, a imagem troca em 4,3 s e 9,3 s. A ênfase tem de
+        # trocar junto com a imagem; no instante do áudio vira um segundo pulo (o "choppy" das emendas).
+        ranges = [{"start": 10.0, "end": 14.0}, {"start": 15.0, "end": 20.0}, {"start": 21.0, "end": 27.0}]
+        edl = {"ranges": ranges, "total_duration_s": 15.0, "jcut_timeline": ce.timeline(ranges)}
+        clip = {"id": "c", "title": "t", "presentation": {
+            "zoom": {"mode": "marked", "alternate": True, "intensity": 25, "effect": "fixo"},
+            "joins": {"mode": "j", "ms": 300}}}
+        auto = [z for z in build_shortform_edit_data(clip, edl, [], {"elements": {}})["zoomCuts"] if z.get("auto")]
+        self.assertEqual([(z["start"], z["end"]) for z in auto], [(4.3, 9.3)])
+        clip["presentation"]["joins"] = {"mode": "none", "ms": 0}
+        auto = [z for z in build_shortform_edit_data(clip, edl, [], {"elements": {}})["zoomCuts"] if z.get("auto")]
+        self.assertEqual([(z["start"], z["end"]) for z in auto], [(4.0, 9.0)])
+
     def test_set_zoom_maps_legacy_cuts_mode(self):
         clip = {"presentation": {"zoom": {"mode": "cuts"}}}
         z = ce.zoom_of(clip)

@@ -1093,7 +1093,7 @@ def produce_shortform_batch(
             clip_now = next(c for c in plan_now["clips"] if c["id"] == cid)
             tr = job_dir / "transcript.json"
             sig = digest({"edl": edl_panel["ranges"], "pres": clip_now.get("presentation") or {},
-                          "transcript": file_identity(tr) if tr.is_file() else None, "v": 2})
+                          "transcript": file_identity(tr) if tr.is_file() else None, "v": 3})  # v3: zoom intercalado no corte de imagem (J/L)
             stamp = pdir / "render-derived.json"
             if not (stamp.is_file() and read_json(stamp).get("sig") == sig):
                 rebuild_derived(job_dir, plan_now, clip_now, edl_panel)

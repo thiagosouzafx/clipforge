@@ -476,7 +476,7 @@ export function App() {
             hover={hover}
             onHover={setHover}
             zoomSegments={clip.zoom_segments ?? []}
-            joins={clip.joins ?? { mode: "none", ms: 160 }}
+            joins={clip.joins ?? { mode: "j", ms: 350 }}
           />
         ) : (
           <div className="h-[98px] border-t border-border bg-surface" />

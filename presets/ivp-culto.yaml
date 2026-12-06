@@ -16,20 +16,22 @@ hook:
   label: "IVP · CULTO"
 silences:
   enabled: true
-  min_pause_ms: 300
+  min_pause_ms: 500
   min_keep_ms: 600  # trecho mantido mínimo entre dois cortes (evita jumpcut de 0,1 s)
   pad_before_ms: 50   # folga mantida antes da fala voltar
   pad_after_ms: 70    # folga mantida depois do decaimento
 # Emendas: none (seca) | j (áudio do próximo trecho antes da imagem) | l (imagem troca antes do áudio)
 joins:
-  mode: none
-  ms: 160
+  mode: j
+  ms: 350
 # Zoom: off | cuts (em todas as emendas) | marked (só nos trechos marcados como ênfase no painel)
 zoom:
   mode: marked
+  alternate: true     # intercalar nas emendas (ênfase / plano normal a cada emenda)
   anchor: face        # face (tracking) | center | upper | free
-  intensity: 10       # % de punch-in
+  intensity: 25       # % de punch-in
   curve: suave        # seco | suave
+  effect: fixo        # efeito da ênfase: pulso | fixo | entrada | empurrao | impacto
 
 # Tipografia salva pelo painel (salvar como padrão); o painel reescreve daqui para baixo.
 text:

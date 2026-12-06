@@ -49,7 +49,7 @@ export function ZoomPanel({
   picking: boolean;
   handlers: ZoomHandlers;
 }) {
-  const z: ZoomCfg = clip.zoom ?? { mode: "cuts", anchor: "face", intensity: 10, curve: "suave" };
+  const z: ZoomCfg = clip.zoom ?? { mode: "cuts", anchor: "face", intensity: 25, curve: "suave", effect: "fixo" };
   const [inten, setInten] = useState(z.intensity);
   useEffect(() => setInten(z.intensity), [clip.id, z.intensity]);
   const effect: ZoomEffect = z.effect ?? (z.curve === "seco" ? "fixo" : "pulso");

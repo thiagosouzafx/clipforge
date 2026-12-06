@@ -84,7 +84,7 @@ def load_preset(job: Path, name: str | None = None) -> dict[str, Any]:
 
 def silence_settings(meta: dict[str, Any], preset: dict[str, Any]) -> tuple[bool, float]:
     sil = meta.get("silences") or preset.get("silences") or {}
-    return bool(sil.get("enabled", True)), max(0.15, float(sil.get("min_pause_ms", 450)) / 1000.0)
+    return bool(sil.get("enabled", True)), max(0.15, float(sil.get("min_pause_ms", 500)) / 1000.0)
 
 
 def min_keep_setting(meta: dict[str, Any], preset: dict[str, Any]) -> float:
@@ -1110,8 +1110,8 @@ def set_style(job: Path, cid: str, style: dict[str, Any]) -> dict[str, Any]:
     return save_clip(job, cid, presentation=pres)
 
 
-ZOOM_DEFAULT = {"anchor": "face", "intensity": 10, "curve": "suave", "effect": "pulso", "inMs": 250, "easing": "suave",
-                "alternate": False}
+ZOOM_DEFAULT = {"anchor": "face", "intensity": 25, "curve": "suave", "effect": "fixo", "inMs": 250, "easing": "suave",
+                "alternate": True}
 ZOOM_EFFECTS = ("pulso", "fixo", "entrada", "empurrao", "impacto")
 ZOOM_EASINGS = ("suave", "linear", "forte", "elastico")
 # Campos que um trecho marcado pode sobrescrever do zoom global.

@@ -11,6 +11,8 @@ Abre com `CF panel --job-dir <job>` (segundo plano; imprime o link, normalmente 
 - **Timeline** (baixo): bordas, trechos e pausas removidas.
 
 ## O que o usuário faz sozinho
+Padrões de um corte novo (preset `ivp-culto`): emenda **J-cut 350 ms**, pausas a partir de **500 ms** removidas, zoom **Intercalar nas emendas** ligado com âncora no **rosto**, intensidade **25%** e efeito **Fixo**. A troca de zoom cai no mesmo quadro da troca de imagem (com J-cut, ~350 ms depois do áudio).
+
 | Quer | Onde |
 | --- | --- |
 | Mudar início/fim | Arrastar a borda na timeline (encaixa na palavra). |

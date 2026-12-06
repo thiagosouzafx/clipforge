@@ -207,7 +207,7 @@ def build_shortform_edit_data(
     curve = zcfg.get("curve") or "suave"
     inten = zcfg.get("intensity")
 
-    effect = zcfg.get("effect") or ("fixo" if curve == "seco" else "pulso")
+    effect = zcfg.get("effect") or "fixo"
 
     def _look(item: dict[str, Any], scale: float) -> dict[str, Any]:
         a = item.get("anchor") or anchor
@@ -236,14 +236,23 @@ def build_shortform_edit_data(
                     o1 = cur + hi - rs
                 cur += re_ - rs
             if o0 is not None and o1 - o0 >= 0.3:
-                sc = 1 + float(seg.get("intensity", inten if inten is not None else 10)) / 100
+                sc = 1 + float(seg.get("intensity", inten if inten is not None else 25)) / 100
                 zoom_cuts.append({"start": round(o0, 3), "end": round(o1, 3), "hold": True, **_look(seg, sc)})
     if alternate and len(jt) > 1:
         # Intercala a cada emenda (pausa ou palavra removida): um trecho com ênfase, o seguinte normal, e assim por
         # diante. A mudança de enquadramento disfarça o pulo da emenda. Trecho curto demais não alterna (não pisca).
         # Os trechos marcados com Z vêm antes na lista e têm prioridade.
-        sc = 1 + float(inten if inten is not None else 10) / 100
+        sc = 1 + float(inten if inten is not None else 25) / 100
         cuts = [float(row.get("video_start_in_output", 0.0)) for row in jt[1:]]
+        # Com J/L-cut a IMAGEM troca `d` depois (J) ou antes (L) do áudio. A troca de zoom precisa cair no mesmo
+        # quadro da troca de imagem; no instante do áudio ela vira um segundo pulo ~300 ms antes do corte real.
+        from .joins import joins_of, video_ranges
+
+        a_ranges = edl.get("ranges") or []
+        if len(a_ranges) == len(jt):
+            v_ranges = video_ranges(a_ranges, joins_of(pres))
+            cuts = [round(c + (v_ranges[k][0] - float(a_ranges[k]["start"])), 4)
+                    for k, c in enumerate(cuts, start=1)]
         bounds = cuts + [total_dur]
         on = False
         for i, c in enumerate(cuts):
