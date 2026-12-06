@@ -163,8 +163,16 @@ def run(cmd: list[str], log: Path) -> None:
 
 
 def user_restored(clip: dict) -> bool:
-    """Corte que a curadoria rejeitou e o usuário trouxe de volta no painel: B/C não votam de novo."""
-    return clip.get("status") != "withdrawn" and any(r.get("status") == "rejeitar" for r in clip.get("reviews", []))
+    """Aceite editorial humano também cobre propostas substituídas antes de B/C."""
+    if clip.get("status") == "withdrawn":
+        return False
+    human = clip.get("human_editorial_approval") or {}
+    human_accepts = (
+        human.get("version") == clip.get("editorial_version", clip.get("version"))
+        and bool(human.get("editorial_sha256"))
+        and bool(str(human.get("notes") or "").strip())
+    )
+    return human_accepts or any(r.get("status") == "rejeitar" for r in clip.get("reviews", []))
 
 
 def review_step(job: Path, clips: list[dict]) -> tuple[str, list[dict], dict]:

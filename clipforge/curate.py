@@ -339,11 +339,11 @@ def _finalize(job: Path, exclude: set[str] | None = None) -> list[str]:
         c_ok = any(r["role"] == "C" and r["status"] == "passa" for r in c.get("reviews", []))
         if not c_ok and user_restored(c):
             # Trazido de volta pelo usuário: a decisão editorial dele vale para o conteúdo atual.
-            c["human_editorial_approval"] = {
+            c.setdefault("human_editorial_approval", {
                 "version": int(c.get("editorial_version", c.get("version", 1))),
                 "editorial_sha256": editorial_digest(plan, c),
                 "notes": "Trazido de volta pelo usuário no painel (a curadoria tinha rejeitado).",
-            }
+            })
             c_ok = True
         if c_ok and c["id"] not in v["errors"] and c["id"] not in (exclude or set()):
             c["curation_status"] = "passed"

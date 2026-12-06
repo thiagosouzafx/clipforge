@@ -12,7 +12,7 @@ import threading
 from typing import Any
 
 from .jobpaths import delivery, dir_size, work
-from .clip_editor import history_counts, is_dressed, load_meta, zoom_of
+from .clip_editor import _invalidate_approval, history_counts, is_dressed, load_meta, zoom_of
 from .joins import joins_of
 from .nle_session import style_from_presentation
 from .gatekeeper import editorial_digest
@@ -204,15 +204,34 @@ def discard_clip(service: Any, clip_id: str, *, undo: bool = False) -> dict[str,
             raise ValueError(f"Corte '{clip_id}' ausente.")
         if undo:
             clip.pop("status", None)
+            # Restoring an older proposal must not occupy a second slot for the
+            # same author voice. Keep the restored content as an ordinary clip.
+            highlight = clip.get("highlight") or {}
+            conflict = highlight and any(
+                other["id"] != clip_id
+                and other.get("status") != "withdrawn"
+                and other.get("curation_status") != "rejected"
+                and (other.get("highlight") or {}).get("voice") == highlight.get("voice")
+                for other in plan.get("clips", [])
+            )
+            if conflict:
+                clip.pop("highlight")
+                _invalidate_approval(clip)
+                clip["human_editorial_approval"] = {
+                    "version": int(clip.get("editorial_version", clip.get("version", 1))),
+                    "editorial_sha256": editorial_digest(plan, clip),
+                    "notes": ("Restaurado pelo usuário como corte comum; origem: destaque "
+                              f"{highlight['voice']} de {highlight.get('creator_id', '?')}."),
+                }
             if clip.get("curation_status") == "rejected":
                 # O usuário trouxe de volta um corte que a curadoria rejeitou: a decisão editorial é dele.
                 # Volta para a revisão só para o criativo (hook, ênfases, capa, copy); B/C não votam de novo.
                 clip["curation_status"] = "in_review"
-                clip["human_editorial_approval"] = {
+                clip.setdefault("human_editorial_approval", {
                     "version": int(clip.get("editorial_version", clip.get("version", 1))),
                     "editorial_sha256": editorial_digest(plan, clip),
                     "notes": "Trazido de volta pelo usuário no painel (a curadoria tinha rejeitado).",
-                }
+                })
         else:
             clip["status"] = "withdrawn"
         write_json(service.plan_path, plan)
