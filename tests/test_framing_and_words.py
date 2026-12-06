@@ -180,3 +180,13 @@ class TestCoverLook(unittest.TestCase):
         ed = build_shortform_edit_data({"id": "c", "title": "t", "presentation": {"textStyle": ts}},
                                        {"ranges": [{"start": 0.0, "end": 5.0}], "total_duration_s": 5.0}, [], {"elements": {}})
         self.assertEqual(ed["coverLook"]["imgScale"], 4.0)
+
+
+class TestManyEmphasis(unittest.TestCase):
+    def test_more_than_24_emphasis_words_pass_the_schema(self):
+        import json
+        import jsonschema
+        schema = json.loads((Path(__file__).resolve().parents[1] / "clipforge" / "schemas" / "edit-plan.schema.json").read_text(encoding="utf-8"))
+        sub = schema["$defs"]["clip"]["properties"]["presentation"]["properties"]["emphasisWords"]
+        items = [{"segmentId": 1, "wordIndex": i, "word": "w", "sourceStart": float(i), "role": "core"} for i in range(60)]
+        jsonschema.validate(items, sub)

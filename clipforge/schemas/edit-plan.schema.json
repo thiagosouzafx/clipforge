@@ -701,7 +701,7 @@
             },
             "emphasisWords": {
               "type": "array",
-              "maxItems": 24,
+              "maxItems": 400,
               "items": {
                 "type": "object",
                 "additionalProperties": false,
