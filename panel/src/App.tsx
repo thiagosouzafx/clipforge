@@ -368,6 +368,8 @@ export function App() {
       edit("emphasis", { words: a.words, on: a.on }, a.on ? `Ênfase em ${a.words.length} palavra${a.words.length > 1 ? "s" : ""}.` : "Ênfase retirada.");
     else if (a.kind === "zoomsegs")
       edit("zoomseg", { spans: a.spans, on: a.on }, a.on ? `Zoom de ênfase em ${a.spans.length} trecho${a.spans.length > 1 ? "s" : ""}.` : "Zoom de ênfase retirado.");
+    else if (a.kind === "phrase")
+      edit("phrase", { spans: a.spans, on: a.on }, a.on ? `Frase em destaque em ${a.spans.length} trecho${a.spans.length > 1 ? "s" : ""}.` : "Frase em destaque retirada.");
     else if (a.kind === "gap") edit("gap", a, "Pausa ajustada à mão.");
     else if (a.kind === "word") edit("word", { seg: a.seg, wi: a.wi, text: a.text }, `Palavra corrigida: "${a.text}".`);
     else if (a.kind === "zoomseg") edit("zoomseg", a, "Ênfase do trecho atualizada.");

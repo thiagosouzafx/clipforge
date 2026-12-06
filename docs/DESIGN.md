@@ -59,6 +59,15 @@ Na transcrição, com palavra selecionada: `I` início aqui, `O` fim aqui, `E` �
 Palavras: mantidas em `fg`; removidas (silêncio ou manual) riscadas em `muted`; fora das bordas em `muted` a 50%; ênfase sublinhada.
 Status "Editado, aguardando aprovação" usa ícone de lápis em `fg` (sem cor de status).
 
+### Inspector · abas
+O inspector é dividido por objeto, uma aba de cada vez (a aba escolhida fica salva): **Corte** (editorial, pareceres, capa),
+**Legenda** (estilo, texto, frase em destaque), **Hook** (estilo e texto do hook, visual, posição, pill) e **Movimento**
+(zoom de ênfase e efeitos). Desfazer/refazer ficam como ícones ao lado das abas; "Usar em todos os cortes" e
+"Salvar como padrão" ficam num rodapé fixo do inspector (ações raras, longe do trabalho do dia a dia).
+- Mesclagem (blend mode) por parte: hook (linhas / linha em destaque), legenda (palavras / ênfase) e frase (frase / ênfase).
+- Frase em destaque: na transcrição, selecione e aperte `F`; a frase sai da legenda e entra com o estilo da seção
+  "Frase em destaque" (animação, tamanho, altura, cor, fontes, efeitos e mesclagem). Na transcrição, fundo `fg` a 10%.
+
 ### Inspector · Texto
 - Hook e Legenda: seletor de fonte com o nome desenhado na própria fonte (lista = `public/fonts`; soltar um .ttf basta).
   Estilos com duas fontes (empilhada, hook misto) mostram "Base" e "Ênfase".

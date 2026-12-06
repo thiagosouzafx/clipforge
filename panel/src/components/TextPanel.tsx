@@ -1,9 +1,9 @@
 import { isOut } from "../lib";
 import { AlignCenter, AlignLeft, AlignRight, ChevronDown, RotateCcw } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { CaptionLook, Clip, FontInfo, HookLook, LookPatch, TextLook, TextStyle, TextStylePatch } from "../api";
+import type { BlendMode, CaptionLook, Clip, FontInfo, HookLook, LookPatch, PhraseAnim, PhraseLook, TextLook, TextStyle, TextStylePatch } from "../api";
 import { cn } from "../lib";
-import { SAFE_AREA, HOOK_DEFAULTS } from "../../../remotion/shortform/textStyle";
+import { SAFE_AREA, HOOK_DEFAULTS, PHRASE_DEFAULTS } from "../../../remotion/shortform/textStyle";
 import { Button } from "./ui/button";
 
 /** O que cada estilo realmente tem: fontes (1 ou 2), efeitos suportados e o visual padrão. */
@@ -169,7 +169,7 @@ export function Slider({
   onCommit?: () => void;
 }) {
   return (
-    <label className="grid grid-cols-[72px_1fr_44px] items-center gap-2 text-[12px]">
+    <label className="grid grid-cols-[88px_1fr_44px] items-center gap-2 text-[12px]">
       <span className="text-muted">{label}</span>
       <input
         type="range"
@@ -221,6 +221,43 @@ export function Segmented<T extends string>({
 
 const ACCENT_SWATCHES = ["#ff7713", "#F5A524", "#FFFFFF", "#3FB0FF", "#FF4D6D", "#7CFF6B"];
 
+/** Modos de mesclagem, nos nomes que editores de vídeo em português usam. */
+const BLEND_OPTIONS: { id: BlendMode; label: string }[] = [
+  { id: "normal", label: "Normal" },
+  { id: "multiply", label: "Multiplicação" },
+  { id: "screen", label: "Tela" },
+  { id: "overlay", label: "Sobrepor" },
+  { id: "soft-light", label: "Luz suave" },
+  { id: "hard-light", label: "Luz forte" },
+  { id: "color-dodge", label: "Subexposição de cor" },
+  { id: "color-burn", label: "Superexposição de cor" },
+  { id: "darken", label: "Escurecer" },
+  { id: "lighten", label: "Clarear" },
+  { id: "difference", label: "Diferença" },
+  { id: "exclusion", label: "Exclusão" },
+  { id: "hue", label: "Matiz" },
+  { id: "saturation", label: "Saturação" },
+  { id: "color", label: "Cor" },
+  { id: "luminosity", label: "Luminosidade" },
+];
+
+function BlendSelect({ value, disabled, onChange }: { value?: BlendMode; disabled: boolean; onChange: (v: BlendMode | null) => void }) {
+  return (
+    <select
+      value={value ?? "normal"}
+      disabled={disabled}
+      onChange={(e) => onChange(e.target.value === "normal" ? null : (e.target.value as BlendMode))}
+      className="h-7 w-full rounded-[6px] border border-border bg-bg px-1.5 text-[12px] text-fg hover:border-muted focus:border-accent focus:outline-none disabled:opacity-50"
+    >
+      {BLEND_OPTIONS.map((o) => (
+        <option key={o.id} value={o.id}>
+          {o.label}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 /** Bloco de tipografia (hook ou legenda): fontes, caixa alta e efeitos, só os que o estilo suporta. */
 function TypoBlock<L extends TextLook>({
   title,
@@ -230,8 +267,11 @@ function TypoBlock<L extends TextLook>({
   accent,
   disabled,
   onChange,
+  blendLabels,
 }: {
-  title: string;
+  title?: string;
+  /** Rótulos das duas partes que mesclam separadas (ex.: Palavras / Ênfase). */
+  blendLabels: [string, string];
   caps: Caps;
   look: L;
   fonts: FontInfo[];
@@ -248,7 +288,7 @@ function TypoBlock<L extends TextLook>({
   const set = (p: LookPatch<TextLook>, commit = true) => onChange(p as LookPatch<L>, commit);
   return (
     <div className="space-y-2">
-      <div className="text-[12px] text-muted">{title}</div>
+      {title && <div className="text-[12px] text-muted">{title}</div>}
       <div className="flex items-center gap-2">
         {caps.fonts.length === 2 && <span className="w-12 shrink-0 text-[12px] text-muted">Base</span>}
         <FontPicker fonts={fonts} value={look.font} fallback={caps.fonts[0]} disabled={disabled} onChange={(v) => set({ font: v })} />
@@ -288,7 +328,7 @@ function TypoBlock<L extends TextLook>({
         <Slider label="Opacidade" value={look.boxOpacity ?? 0.7} min={0.1} max={1} step={0.05} fmt={(v) => `${Math.round(v * 100)}%`}
           disabled={disabled} onChange={(v) => set({ boxOpacity: v }, false)} onCommit={() => set({}, true)} />
       )}
-      <div className="grid grid-cols-[72px_1fr] items-center gap-2 text-[12px]">
+      <div className="grid grid-cols-[88px_1fr] items-center gap-2 text-[12px]">
         <span className="text-muted">Destaque</span>
         <div className="flex items-center gap-1.5">
           {ACCENT_SWATCHES.map((c) => (
@@ -312,6 +352,12 @@ function TypoBlock<L extends TextLook>({
           />
         </div>
       </div>
+      <Row label={`Mesclar · ${blendLabels[0]}`}>
+        <BlendSelect value={look.blend} disabled={disabled} onChange={(v) => set({ blend: v })} />
+      </Row>
+      <Row label={`Mesclar · ${blendLabels[1]}`}>
+        <BlendSelect value={look.emphBlend} disabled={disabled} onChange={(v) => set({ emphBlend: v })} />
+      </Row>
     </div>
   );
 }
@@ -374,7 +420,7 @@ function Swatches({ value, options, disabled, onPick }: { value?: string; option
 
 export function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="grid grid-cols-[72px_1fr] items-center gap-2 text-[12px]">
+    <div className="grid grid-cols-[88px_1fr] items-center gap-2 text-[12px]">
       <span className="text-muted">{label}</span>
       {children}
     </div>
@@ -479,162 +525,225 @@ function PillEditor({
   );
 }
 
-export function TextPanel({
-  clip,
-  ts,
-  busy,
-  handlers,
-}: {
-  clip: Clip;
-  ts: TextStyle;
-  busy: boolean;
-  handlers: TextHandlers;
-}) {
+const PHRASE_CAPS: Caps = {
+  fonts: ["Poppins Black", "Poppins Black"],
+  box: true,
+  stroke: true,
+  def: { uppercase: true, shadow: true, stroke: 0, glow: false },
+};
+
+const PHRASE_ANIMS: { id: PhraseAnim; label: string; title: string }[] = [
+  { id: "palavra", label: "Palavra", title: "Cada palavra entra quando é dita, crescendo de baixo" },
+  { id: "subir", label: "Subir", title: "A frase inteira sobe junta" },
+  { id: "pop", label: "Pop", title: "A frase inteira aparece crescendo" },
+  { id: "fade", label: "Fade", title: "A frase inteira aparece em fade" },
+  { id: "impacto", label: "Impacto", title: "Entra grande e assenta com um tremor curto" },
+];
+
+/** Carrega a lista de fontes uma vez por sessão do painel. */
+let fontsCache: Promise<FontInfo[]> | null = null;
+function useFonts(): FontInfo[] {
   const [fonts, setFonts] = useState<FontInfo[]>([]);
-  const [open, setOpen] = useState<Positioning>(null);
   useEffect(() => {
-    void fetch("/api/fonts")
+    fontsCache ??= fetch("/api/fonts")
       .then((r) => r.json())
-      .then((d) => setFonts(d.fonts ?? []))
-      .catch(() => undefined);
+      .then((d) => (d.fonts ?? []) as FontInfo[])
+      .catch(() => []);
+    let alive = true;
+    void fontsCache.then((f) => alive && setFonts(f));
+    return () => {
+      alive = false;
+    };
   }, []);
   useFontFaces(fonts);
-  useEffect(() => handlers.onPositioning(open), [open]);
-  useEffect(() => setOpen(null), [clip.id]);
+  return fonts;
+}
 
-  const locked = busy || isOut(clip.status) || clip.status === "renderizado" || !clip.dressed;
+/** Bloco "Posição" recolhível: aberto, liga as guias e o arraste no player; fecha ao trocar de corte ou de aba. */
+function usePositioning(clipId: string, handlers: TextHandlers) {
+  const [open, setOpen] = useState<Positioning>(null);
+  useEffect(() => handlers.onPositioning(open), [open]);
+  useEffect(() => setOpen(null), [clipId]);
+  useEffect(() => () => handlers.onPositioning(null), []);
+  return [open, setOpen] as const;
+}
+
+const isLocked = (clip: Clip, busy: boolean) => busy || isOut(clip.status) || clip.status === "renderizado" || !clip.dressed;
+
+/** Aba Hook: tipografia, mesclagem, pill e posição do hook. */
+export function HookTextPanel({ clip, ts, busy, handlers }: { clip: Clip; ts: TextStyle; busy: boolean; handlers: TextHandlers }) {
+  const fonts = useFonts();
+  const [open, setOpen] = usePositioning(clip.id, handlers);
+  const locked = isLocked(clip, busy);
   const hookCaps = clip.hook_lines.length > 0 ? HOOK_CAPS[clip.style.headline] : undefined;
+  const hook: HookLook = ts.hook ?? {};
+  const accent = clip.style.accent || "#ff7713";
+  const setHook = (p: LookPatch<HookLook>, commit = true) => handlers.onText({ hook: p }, commit);
+  if (!hookCaps) return null;
+  const y = hook.y ?? HOOK_DEFAULTS.y;
+  return (
+    <div className="space-y-5">
+      {!clip.dressed && <p className="text-[12px] text-muted">Disponível depois do dress deste corte.</p>}
+      <TypoBlock title="Letra" caps={hookCaps} look={hook} fonts={fonts} accent={accent} disabled={locked} onChange={setHook}
+        blendLabels={["linhas", "destaque"]} />
+      <Collapsible
+        title="Posição e tempo"
+        summary={`${Math.round(y)}% · ${hook.align ?? "center"}`}
+        open={open === "hook"}
+        onToggle={() => setOpen(open === "hook" ? null : "hook")}
+      >
+        <Row label="Âncora">
+          <Segmented
+            value={y < 25 ? "topo" : y < 52 ? "centro" : "base"}
+            disabled={locked}
+            onChange={(v) => setHook({ y: v === "topo" ? HOOK_DEFAULTS.y : v === "centro" ? 38 : 58 })}
+            options={[
+              { id: "topo", label: "Topo" },
+              { id: "centro", label: "Centro" },
+              { id: "base", label: "Base" },
+            ]}
+          />
+        </Row>
+        <Slider label="Vertical" value={y} min={SAFE_AREA.topPct} max={66} step={0.5} fmt={(v) => `${Math.round(v)}%`}
+          disabled={locked} onChange={(v) => setHook({ y: v }, false)} onCommit={() => setHook({}, true)} />
+        <Row label="Alinhar">
+          <Segmented value={hook.align ?? "center"} disabled={locked} onChange={(v) => setHook({ align: v === "center" ? null : v })} options={ALIGN_OPTS} />
+        </Row>
+        <Slider label="Largura" value={hook.maxWidth ?? HOOK_DEFAULTS.maxWidth} min={40} max={HOOK_DEFAULTS.maxWidth} step={1}
+          fmt={(v) => `${v}%`} disabled={locked} onChange={(v) => setHook({ maxWidth: v }, false)} onCommit={() => setHook({}, true)} />
+        <Slider label="Tamanho" value={hook.scale ?? 1} min={0.6} max={1.6} step={0.05} fmt={(v) => `${Math.round(v * 100)}%`}
+          disabled={locked} onChange={(v) => setHook({ scale: v }, false)} onCommit={() => setHook({}, true)} />
+        <Slider label="Entra em" value={hook.startSec ?? 0} min={0} max={5} step={0.1} fmt={(v) => `${v.toFixed(1)} s`}
+          disabled={locked} onChange={(v) => setHook({ startSec: v || null }, false)} onCommit={() => setHook({}, true)} />
+        <Slider label="Sai em" value={hook.endSec ?? 4.2} min={1} max={12} step={0.1} fmt={(v) => `${v.toFixed(1)} s`}
+          disabled={locked} onChange={(v) => setHook({ endSec: v }, false)} onCommit={() => setHook({}, true)} />
+        <Row label="Entrada">
+          <Segmented
+            value={hook.anim ?? "subir"}
+            disabled={locked}
+            onChange={(v) => setHook({ anim: v === "subir" ? null : v })}
+            options={[
+              { id: "subir", label: "Subir" },
+              { id: "fade", label: "Fade" },
+              { id: "pop", label: "Pop" },
+              { id: "nenhuma", label: "Seco" },
+            ]}
+          />
+        </Row>
+        <button
+          disabled={locked}
+          onClick={() => setHook({ y: null, align: null, maxWidth: null, scale: null, startSec: null, endSec: null, anim: null })}
+          className="flex items-center gap-1 text-[12px] text-muted hover:text-fg disabled:opacity-50"
+        >
+          <RotateCcw className="size-3" /> Posição padrão
+        </button>
+      </Collapsible>
+      <PillEditor clip={clip} hook={hook} fonts={fonts} disabled={locked} setHook={setHook} onLabel={handlers.onLabel} />
+    </div>
+  );
+}
+
+/** Aba Legenda: tipografia, mesclagem e posição da legenda (com o aviso de sobreposição ao hook). */
+export function CaptionTextPanel({ clip, ts, busy, handlers }: { clip: Clip; ts: TextStyle; busy: boolean; handlers: TextHandlers }) {
+  const fonts = useFonts();
+  const [open, setOpen] = usePositioning(clip.id, handlers);
+  const locked = isLocked(clip, busy);
+  const hookOn = clip.hook_lines.length > 0 && Boolean(HOOK_CAPS[clip.style.headline]);
   const capCaps = CAPTION_CAPS[clip.style.captions];
   const hook: HookLook = ts.hook ?? {};
   const cap: CaptionLook = ts.captions ?? {};
   const accent = clip.style.accent || "#ff7713";
-  const setHook = (p: LookPatch<HookLook>, commit = true) => handlers.onText({ hook: p }, commit);
   const setCap = (p: LookPatch<CaptionLook>, commit = true) => handlers.onText({ captions: p }, commit);
-
-  if (!hookCaps && !capCaps) return null;
+  if (!capCaps) return null;
   const y = hook.y ?? HOOK_DEFAULTS.y;
   const capY = cap.y ?? CAPTION_DEFAULT_Y;
   const pillOn = hook.labelShow !== false && Boolean(clip.hook_label);
-  // Sobreposição legenda × hook (enquanto o hook está na tela).
   const hookBottom = y + hookHeightPct(clip.hook_lines.length, hook.scale ?? 1, pillOn);
-  const capTop = 100 - (cap.y ?? (hookCaps ? 25 : CAPTION_DEFAULT_Y)) - captionHeightPct(clip.style.captions, cap.scale ?? 1);
+  const capTop = 100 - (cap.y ?? (hookOn ? 25 : CAPTION_DEFAULT_Y)) - captionHeightPct(clip.style.captions, cap.scale ?? 1);
   const capBottomEdge = 100 - (cap.y ?? 25);
-  const overlap = Boolean(hookCaps && capCaps && CAPTION_POS.has(clip.style.captions) && capTop < hookBottom && capBottomEdge > y);
+  const overlap = Boolean(hookOn && CAPTION_POS.has(clip.style.captions) && capTop < hookBottom && capBottomEdge > y);
   const wpl = CAPTION_WPL[clip.style.captions];
-
   return (
-    <div className="space-y-5 px-4 pb-5">
+    <div className="space-y-5">
       {!clip.dressed && <p className="text-[12px] text-muted">Disponível depois do dress deste corte.</p>}
-      {hookCaps && (
-        <>
-          <TypoBlock title="Hook" caps={hookCaps} look={hook} fonts={fonts} accent={accent} disabled={locked} onChange={setHook} />
-          <PillEditor clip={clip} hook={hook} fonts={fonts} disabled={locked} setHook={setHook} onLabel={handlers.onLabel} />
-          <Collapsible
-            title="Posição do hook"
-            summary={`${Math.round(y)}% · ${hook.align ?? "center"}`}
-            open={open === "hook"}
-            onToggle={() => setOpen(open === "hook" ? null : "hook")}
-          >
-            <Row label="Âncora">
-              <Segmented
-                value={y < 25 ? "topo" : y < 52 ? "centro" : "base"}
-                disabled={locked}
-                onChange={(v) => setHook({ y: v === "topo" ? HOOK_DEFAULTS.y : v === "centro" ? 38 : 58 })}
-                options={[
-                  { id: "topo", label: "Topo" },
-                  { id: "centro", label: "Centro" },
-                  { id: "base", label: "Base" },
-                ]}
-              />
-            </Row>
-            <Slider label="Vertical" value={y} min={SAFE_AREA.topPct} max={66} step={0.5} fmt={(v) => `${Math.round(v)}%`}
-              disabled={locked} onChange={(v) => setHook({ y: v }, false)} onCommit={() => setHook({}, true)} />
-            <Row label="Alinhar">
-              <Segmented value={hook.align ?? "center"} disabled={locked} onChange={(v) => setHook({ align: v === "center" ? null : v })} options={ALIGN_OPTS} />
-            </Row>
-            <Slider label="Largura" value={hook.maxWidth ?? HOOK_DEFAULTS.maxWidth} min={40} max={HOOK_DEFAULTS.maxWidth} step={1}
-              fmt={(v) => `${v}%`} disabled={locked} onChange={(v) => setHook({ maxWidth: v }, false)} onCommit={() => setHook({}, true)} />
-            <Slider label="Tamanho" value={hook.scale ?? 1} min={0.6} max={1.6} step={0.05} fmt={(v) => `${Math.round(v * 100)}%`}
-              disabled={locked} onChange={(v) => setHook({ scale: v }, false)} onCommit={() => setHook({}, true)} />
-            <Slider label="Entra em" value={hook.startSec ?? 0} min={0} max={5} step={0.1} fmt={(v) => `${v.toFixed(1)} s`}
-              disabled={locked} onChange={(v) => setHook({ startSec: v || null }, false)} onCommit={() => setHook({}, true)} />
-            <Slider label="Sai em" value={hook.endSec ?? 4.2} min={1} max={12} step={0.1} fmt={(v) => `${v.toFixed(1)} s`}
-              disabled={locked} onChange={(v) => setHook({ endSec: v }, false)} onCommit={() => setHook({}, true)} />
-            <Row label="Entrada">
-              <Segmented
-                value={hook.anim ?? "subir"}
-                disabled={locked}
-                onChange={(v) => setHook({ anim: v === "subir" ? null : v })}
-                options={[
-                  { id: "subir", label: "Subir" },
-                  { id: "fade", label: "Fade" },
-                  { id: "pop", label: "Pop" },
-                  { id: "nenhuma", label: "Seco" },
-                ]}
-              />
-            </Row>
-            <p className="text-[11px] leading-4 text-muted">A linha em destaque é o círculo ao lado de cada linha do hook, acima.</p>
-            <button
+      <TypoBlock title="Letra" caps={capCaps} look={cap} fonts={fonts} accent={accent} disabled={locked} onChange={setCap}
+        blendLabels={["palavras", "ênfase"]} />
+      {CAPTION_POS.has(clip.style.captions) && (
+        <Collapsible
+          title="Posição"
+          summary={`${Math.round(capY)}% da base · ${cap.align ?? "center"}`}
+          open={open === "captions"}
+          onToggle={() => setOpen(open === "captions" ? null : "captions")}
+        >
+          <Row label="Âncora">
+            <Segmented
+              value={capY < 30 ? "base" : capY < 52 ? "centro" : "topo"}
               disabled={locked}
-              onClick={() => setHook({ y: null, align: null, maxWidth: null, scale: null, startSec: null, endSec: null, anim: null })}
-              className="flex items-center gap-1 text-[12px] text-muted hover:text-fg disabled:opacity-50"
-            >
-              <RotateCcw className="size-3" /> Posição padrão
-            </button>
-          </Collapsible>
-        </>
-      )}
-      {capCaps && (
-        <>
-          <TypoBlock title="Legenda" caps={capCaps} look={cap} fonts={fonts} accent={accent} disabled={locked} onChange={setCap} />
-          {CAPTION_POS.has(clip.style.captions) && (
-            <Collapsible
-              title="Posição da legenda"
-              summary={`${Math.round(capY)}% da base · ${cap.align ?? "center"}`}
-              open={open === "captions"}
-              onToggle={() => setOpen(open === "captions" ? null : "captions")}
-            >
-              <Row label="Âncora">
-                <Segmented
-                  value={capY < 30 ? "base" : capY < 52 ? "centro" : "topo"}
-                  disabled={locked}
-                  onChange={(v) => setCap({ y: v === "base" ? null : v === "centro" ? 42 : 66 })}
-                  options={[
-                    { id: "topo", label: "Topo" },
-                    { id: "centro", label: "Centro" },
-                    { id: "base", label: "Base" },
-                  ]}
-                />
-              </Row>
-              <Slider label="Altura" value={capY} min={SAFE_AREA.bottomPct - 8} max={80} step={0.5} fmt={(v) => `${Math.round(v)}%`}
-                disabled={locked} onChange={(v) => setCap({ y: v }, false)} onCommit={() => setCap({}, true)} />
-              <Row label="Alinhar">
-                <Segmented value={cap.align ?? "center"} disabled={locked} onChange={(v) => setCap({ align: v === "center" ? null : v })} options={ALIGN_OPTS} />
-              </Row>
-              <Slider label="Largura" value={cap.maxWidth ?? 86} min={40} max={86} step={1} fmt={(v) => `${v}%`}
-                disabled={locked} onChange={(v) => setCap({ maxWidth: v }, false)} onCommit={() => setCap({}, true)} />
-              <Slider label="Tamanho" value={cap.scale ?? 1} min={0.6} max={1.6} step={0.05} fmt={(v) => `${Math.round(v * 100)}%`}
-                disabled={locked} onChange={(v) => setCap({ scale: v }, false)} onCommit={() => setCap({}, true)} />
-              {wpl && (
-                <Slider label="Palavras" value={cap.wordsPerLine ?? wpl} min={1} max={6} step={1} fmt={(v) => `${v}/tela`}
-                  disabled={locked} onChange={(v) => setCap({ wordsPerLine: v === wpl ? null : v }, false)} onCommit={() => setCap({}, true)} />
-              )}
-              <button
-                disabled={locked}
-                onClick={() => setCap({ y: null, align: null, maxWidth: null, scale: null, wordsPerLine: null })}
-                className="flex items-center gap-1 text-[12px] text-muted hover:text-fg disabled:opacity-50"
-              >
-                <RotateCcw className="size-3" /> Posição padrão
-              </button>
-            </Collapsible>
+              onChange={(v) => setCap({ y: v === "base" ? null : v === "centro" ? 42 : 66 })}
+              options={[
+                { id: "topo", label: "Topo" },
+                { id: "centro", label: "Centro" },
+                { id: "base", label: "Base" },
+              ]}
+            />
+          </Row>
+          <Slider label="Altura" value={capY} min={SAFE_AREA.bottomPct - 8} max={80} step={0.5} fmt={(v) => `${Math.round(v)}%`}
+            disabled={locked} onChange={(v) => setCap({ y: v }, false)} onCommit={() => setCap({}, true)} />
+          <Row label="Alinhar">
+            <Segmented value={cap.align ?? "center"} disabled={locked} onChange={(v) => setCap({ align: v === "center" ? null : v })} options={ALIGN_OPTS} />
+          </Row>
+          <Slider label="Largura" value={cap.maxWidth ?? 86} min={40} max={86} step={1} fmt={(v) => `${v}%`}
+            disabled={locked} onChange={(v) => setCap({ maxWidth: v }, false)} onCommit={() => setCap({}, true)} />
+          <Slider label="Tamanho" value={cap.scale ?? 1} min={0.6} max={1.6} step={0.05} fmt={(v) => `${Math.round(v * 100)}%`}
+            disabled={locked} onChange={(v) => setCap({ scale: v }, false)} onCommit={() => setCap({}, true)} />
+          {wpl && (
+            <Slider label="Palavras" value={cap.wordsPerLine ?? wpl} min={1} max={6} step={1} fmt={(v) => `${v}/tela`}
+              disabled={locked} onChange={(v) => setCap({ wordsPerLine: v === wpl ? null : v }, false)} onCommit={() => setCap({}, true)} />
           )}
-          {overlap && (
-            <p className="rounded-[6px] border border-accent/40 bg-accent/10 px-3 py-2 text-[12px] text-fg">
-              A legenda encosta no hook enquanto ele está na tela. Suba o hook, desça a legenda ou reduza o tamanho.
-            </p>
-          )}
-        </>
+          <button
+            disabled={locked}
+            onClick={() => setCap({ y: null, align: null, maxWidth: null, scale: null, wordsPerLine: null })}
+            className="flex items-center gap-1 text-[12px] text-muted hover:text-fg disabled:opacity-50"
+          >
+            <RotateCcw className="size-3" /> Posição padrão
+          </button>
+        </Collapsible>
       )}
+      {overlap && (
+        <p className="rounded-[6px] border border-accent/40 bg-accent/10 px-3 py-2 text-[12px] text-fg">
+          A legenda encosta no hook enquanto ele está na tela. Suba o hook, desça a legenda ou reduza o tamanho.
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** Frase em destaque: estilo das frases marcadas na transcrição (tecla F). */
+export function PhraseTextPanel({ clip, ts, busy, handlers }: { clip: Clip; ts: TextStyle; busy: boolean; handlers: TextHandlers }) {
+  const fonts = useFonts();
+  const locked = isLocked(clip, busy);
+  const ph: PhraseLook = ts.phrase ?? {};
+  const accent = clip.style.accent || "#ff7713";
+  const setPh = (p: LookPatch<PhraseLook>, commit = true) => handlers.onText({ phrase: p }, commit);
+  return (
+    <div className="space-y-3">
+      <p className="text-[12px] text-muted">
+        Selecione uma frase na transcrição e aperte <kbd className="rounded-[3px] border border-border px-1 text-fg">F</kbd>. Ela sai da
+        legenda normal e entra maior, com o visual abaixo. Vale para todas as frases marcadas deste corte.
+      </p>
+      <Row label="Animação">
+        <Segmented value={ph.anim ?? PHRASE_DEFAULTS.anim} options={PHRASE_ANIMS} disabled={locked}
+          onChange={(v) => setPh({ anim: v === PHRASE_DEFAULTS.anim ? null : v })} />
+      </Row>
+      <Slider label="Tamanho" value={ph.scale ?? PHRASE_DEFAULTS.scale} min={1} max={2.2} step={0.05}
+        fmt={(v) => `${Math.round(v * 100)}%`} disabled={locked} onChange={(v) => setPh({ scale: v }, false)} onCommit={() => setPh({}, true)} />
+      <Slider label="Altura" value={ph.y ?? ts.captions?.y ?? 25} min={SAFE_AREA.bottomPct - 8} max={80} step={0.5}
+        fmt={(v) => `${Math.round(v)}%`} disabled={locked} onChange={(v) => setPh({ y: v }, false)} onCommit={() => setPh({}, true)} />
+      <Row label="Cor">
+        <Swatches value={ph.color} options={TEXT_SWATCHES} disabled={locked} onPick={(c) => setPh({ color: c })} />
+      </Row>
+      <TypoBlock caps={PHRASE_CAPS} look={ph} fonts={fonts} accent={accent} disabled={locked} onChange={setPh}
+        blendLabels={["frase", "ênfase"]} />
     </div>
   );
 }

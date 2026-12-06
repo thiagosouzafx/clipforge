@@ -104,3 +104,26 @@ class TestWordFix(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestPhraseAccents(unittest.TestCase):
+    def test_phrase_segments_map_to_output_and_carry_look(self):
+        ranges = [{"start": 10.0, "end": 14.0}, {"start": 15.0, "end": 20.0}]
+        edl = {"ranges": ranges, "total_duration_s": 9.0, "jcut_timeline": ce.timeline(ranges)}
+        clip = {"id": "c", "title": "t", "presentation": {
+            "phraseSegments": [{"sourceStart": 13.0, "sourceEnd": 16.0}, {"sourceStart": 14.2, "sourceEnd": 14.8}],
+            "textStyle": {"phrase": {"scale": 1.6, "anim": "pop", "blend": "overlay"}}}}
+        ed = build_shortform_edit_data(clip, edl, [], {"elements": {}})
+        # 13→14 fica (3→4 s), 14→15 é pausa removida, 15→16 vira 4→5 s; a frase inteira dentro da pausa some.
+        self.assertEqual(ed["phrases"], [{"start": 3.0, "end": 5.0}])
+        self.assertEqual(ed["phraseLook"]["anim"], "pop")
+
+    def test_text_style_accepts_blend_and_phrase_and_rejects_unknown(self):
+        ts = ce._merge_text_style({}, {"captions": {"blend": "screen", "emphBlend": "multiply"},
+                                      "phrase": {"color": "#ffffff", "scale": 1.4, "anim": "impacto", "emphBlend": "overlay"}})
+        self.assertEqual(ts["captions"], {"blend": "screen", "emphBlend": "multiply"})
+        self.assertEqual(ts["phrase"]["anim"], "impacto")
+        with self.assertRaises(ValueError):
+            ce._merge_text_style({}, {"hook": {"blend": "brilho"}})
+        with self.assertRaises(ValueError):
+            ce._merge_text_style({}, {"phrase": {"anim": "girar"}})

@@ -61,7 +61,7 @@ export function ZoomPanel({
   const mode: ZoomMode = z.mode === "cuts" ? "marked" : z.mode;
   const alternate = Boolean(z.alternate) || z.mode === "cuts";
   return (
-    <div className="space-y-2.5 px-4 pb-5">
+    <div className="space-y-2.5">
       <Segmented value={mode} options={MODES} disabled={locked} onChange={(m) => handlers.onZoom({ mode: m })} />
       <label className="flex cursor-pointer items-start gap-2 text-[12px] text-fg">
         <input

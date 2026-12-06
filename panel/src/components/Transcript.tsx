@@ -16,6 +16,7 @@ export type TranscriptAction =
   | { kind: "gap"; start: number; end: number; new_start: number; new_end: number }
   | { kind: "zoomseg"; start: number; end: number }
   | { kind: "zoomsegs"; spans: { start: number; end: number }[]; on: boolean }
+  | { kind: "phrase"; spans: { start: number; end: number }[]; on: boolean }
   | { kind: "joins"; mode: "none" | "j" | "l"; ms: number }
   | { kind: "word"; seg: number; wi: number; text: string };
 
@@ -93,6 +94,7 @@ export function Transcript({ words, currentSec, busy, onSeek, onAction, hover, o
   const inZoom = (w: Word) =>
     zoomSegments.some((z) => (w.start + w.end) / 2 >= z.sourceStart && (w.start + w.end) / 2 <= z.sourceEnd);
   const allZoom = live.length > 0 && live.every(inZoom);
+  const allPhrase = live.length > 0 && live.every((w) => w.phrase);
   const spans = runs.map((r) => ({ start: r[0].start, end: r[r.length - 1].end }));
 
   const clear = () => {
@@ -104,6 +106,7 @@ export function Transcript({ words, currentSec, busy, onSeek, onAction, hover, o
     end: () => last && onAction({ kind: "edges", end: last.end }),
     emph: () => live.length && onAction({ kind: "emphasis", words: live.map((w) => ({ seg: w.seg, wi: w.wi })), on: !allEmph }),
     zoom: () => live.length && onAction({ kind: "zoomsegs", spans, on: !allZoom }),
+    phrase: () => live.length && onAction({ kind: "phrase", spans, on: !allPhrase }),
     toggle: () => first && onAction({ kind: "spans", spans, remove: !allCut }),
   };
 
@@ -139,6 +142,7 @@ export function Transcript({ words, currentSec, busy, onSeek, onAction, hover, o
         : k === "o" ? actions.end
         : k === "e" ? actions.emph
         : k === "z" ? actions.zoom
+        : k === "f" ? actions.phrase
         : k === "f2" && order.length === 1 ? () => startEdit(order[0])
         : k === "delete" || k === "backspace" ? actions.toggle
         : k === "escape" ? clear
@@ -190,6 +194,14 @@ export function Transcript({ words, currentSec, busy, onSeek, onAction, hover, o
             </Button>
             <Button
               size="sm"
+              disabled={busy || !live.length}
+              onClick={actions.phrase}
+              title="Frase em destaque: estas palavras saem da legenda e entram com o estilo de Frase (no painel à direita)"
+            >
+              {allPhrase ? "Tirar frase" : "Frase"} <Kbd>F</Kbd>
+            </Button>
+            <Button
+              size="sm"
               disabled={busy || selected.length !== 1}
               onClick={() => startEdit(order[0])}
               title="Corrigir o texto da palavra (legenda). Também com duplo clique na palavra."
@@ -214,6 +226,9 @@ export function Transcript({ words, currentSec, busy, onSeek, onAction, hover, o
           </span>
           <span>
             <span className="font-semibold text-fg underline decoration-fg/60 underline-offset-2">abc</span> ênfase
+          </span>
+          <span>
+            <span className="rounded-[3px] bg-fg/10 px-0.5 text-fg">abc</span> frase
           </span>
         </span>
       </div>
@@ -274,6 +289,7 @@ export function Transcript({ words, currentSec, busy, onSeek, onAction, hover, o
                   w.state === "out" && "text-muted/50 hover:text-muted",
                   w.emph && w.state === "in" && "font-semibold underline decoration-fg/60 underline-offset-4",
                   w.fixed && !w.emph && "underline decoration-dotted decoration-accent/70 underline-offset-4",
+                  w.state === "in" && w.phrase && "bg-fg/10",
                   w.state === "in" &&
                     inZoom(w) &&
                     "shadow-[inset_0_-2px_0_rgba(245,165,36,0.7)]",

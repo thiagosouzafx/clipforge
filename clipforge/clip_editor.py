@@ -892,11 +892,16 @@ def set_hook(job: Path, cid: str, lines: list[str], accent_line: int | None, lab
     return save_clip(job, cid, presentation={"openingHook": hook, "textStyle": ts})
 
 
-TEXT_KEYS = {"font", "emphFont", "uppercase", "shadow", "stroke", "glow", "box", "boxOpacity", "emphColor"}
+TEXT_KEYS = {"font", "emphFont", "uppercase", "shadow", "stroke", "glow", "box", "boxOpacity", "emphColor", "blend", "emphBlend"}
 POS_KEYS = {"align", "y", "maxWidth", "scale"}
 LABEL_KEYS = {"labelShow", "labelPos", "labelBg", "labelColor", "labelFont", "labelUppercase"}
 HOOK_KEYS = TEXT_KEYS | POS_KEYS | LABEL_KEYS | {"startSec", "endSec", "anim"}
 CAPTION_KEYS = TEXT_KEYS | POS_KEYS | {"wordsPerLine"}
+# Frase em destaque: estilo próprio (cor, tamanho relativo à legenda, base e animação).
+PHRASE_KEYS = TEXT_KEYS | {"color", "scale", "y", "anim"}
+BLEND_MODES = {"normal", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn", "hard-light",
+               "soft-light", "difference", "exclusion", "hue", "saturation", "color", "luminosity"}
+PHRASE_ANIMS = {"palavra", "subir", "pop", "fade", "impacto"}
 FONT_EXTS = {".ttf", ".otf", ".woff", ".woff2"}
 TEXT_MARKER = "# Visual salvo pelo painel (\"Salvar como padrão do projeto\"); o painel reescreve daqui para baixo."
 
@@ -922,13 +927,17 @@ def _clean_look(look: dict[str, Any] | None, keys: set[str]) -> dict[str, Any]:
             continue
         if k in {"font", "emphFont", "labelFont"} and v not in fonts:
             raise ValueError(f"Fonte ausente em public/fonts: {v}")
+        if k in {"blend", "emphBlend"} and v not in BLEND_MODES:
+            raise ValueError(f"Mesclagem desconhecida: {v}")
+        if k == "anim" and "color" in keys and v not in PHRASE_ANIMS:
+            raise ValueError(f"Animação de frase desconhecida: {v}")
         out[k] = v
     return out
 
 
 def _merge_text_style(cur: dict[str, Any] | None, patch: dict[str, Any]) -> dict[str, Any]:
     ts = {k: dict(v) for k, v in (cur or {}).items() if isinstance(v, dict)}
-    for part, keys in (("hook", HOOK_KEYS), ("captions", CAPTION_KEYS)):
+    for part, keys in (("hook", HOOK_KEYS), ("captions", CAPTION_KEYS), ("phrase", PHRASE_KEYS)):
         if part not in patch:
             continue
         merged = {**ts.get(part, {}), **(patch[part] or {})}
@@ -1222,6 +1231,36 @@ def mark_zoom_segments(job: Path, cid: str, spans: list[tuple[float, float]], on
     return res or {"ok": True}
 
 
+def mark_phrases(job: Path, cid: str, spans: list[tuple[float, float]], on: bool | None = None) -> dict[str, Any]:
+    """Frase em destaque (presentation.phraseSegments): cada bloco contínuo de palavras selecionadas vira uma frase
+    com o estilo de textStyle.phrase. on=None: se todos já são frase, tira; senão, marca os que faltam."""
+    clip = _clip(read_json(_plan_path(job)), cid)
+    segs = list((clip.get("presentation") or {}).get("phraseSegments") or [])
+    spans = [tuple(sorted((float(a), float(b)))) for a, b in spans]
+    if not spans:
+        raise ValueError("Selecione ao menos uma palavra.")
+
+    def hits(a: float, b: float) -> list[dict[str, Any]]:
+        return [p for p in segs if p["sourceStart"] < b - 0.02 and p["sourceEnd"] > a + 0.02]
+
+    def covered(a: float, b: float) -> bool:
+        mid = (a + b) / 2
+        return any(p["sourceStart"] - 0.05 <= mid <= p["sourceEnd"] + 0.05 for p in segs)
+
+    if on is None:
+        on = not all(covered(a, b) for a, b in spans)
+    for a, b in spans:
+        old = hits(a, b)
+        segs = [p for p in segs if p not in old]
+        if on:
+            # Sobreposição com frase existente: junta numa só.
+            lo = min([a] + [p["sourceStart"] for p in old])
+            hi = max([b] + [p["sourceEnd"] for p in old])
+            segs.append({"sourceStart": round(lo, 3), "sourceEnd": round(hi, 3)})
+    segs.sort(key=lambda p: p["sourceStart"])
+    return save_clip(job, cid, presentation={"phraseSegments": segs})
+
+
 def trim_gap(job: Path, cid: str, start: float, end: float, new_start: float, new_end: float) -> dict[str, Any]:
     """Ajuste à mão das bordas de uma lacuna (silêncio ou corte): vira corte/restauração manual,
     que o recálculo do slider de pausas não sobrescreve."""
@@ -1369,6 +1408,7 @@ def clip_words(job: Path, cid: str, context: float = 8.0) -> dict[str, Any]:
     tl = timeline(ranges)
     s, e = float(ranges[0]["start"]), float(ranges[-1]["end"])
     emph = {(int(x.get("segmentId", -1)), int(x.get("wordIndex", -1))) for x in (clip.get("presentation") or {}).get("emphasisWords") or []}
+    phrases = [(float(p["sourceStart"]), float(p["sourceEnd"])) for p in (clip.get("presentation") or {}).get("phraseSegments") or []]
     fixes = load_meta(job, cid).get("word_fixes") or {}
     words = []
     for seg in _transcript(job, cid).get("segments", []):
@@ -1392,7 +1432,8 @@ def clip_words(job: Path, cid: str, context: float = 8.0) -> dict[str, Any]:
             state = "in" if out_t is not None else ("cut" if s <= mid <= e else "out")
             words.append({"seg": int(seg.get("id", -1)), "wi": wi, "text": w["word"].strip(), "start": round(ws, 3),
                           "end": round(we, 3), "state": state, "t": out_t, "emph": (int(seg.get("id", -1)), wi) in emph,
-                          "fixed": f"{int(seg.get('id', -1))}:{wi}" in fixes})
+                          "fixed": f"{int(seg.get('id', -1))}:{wi}" in fixes,
+                          "phrase": any(a - 0.02 <= mid <= b + 0.02 for a, b in phrases)})
     meta = load_meta(job, cid)
     silences, min_pause = silence_settings(meta, load_preset(job))
     manual = meta.get("manual_cuts") or []

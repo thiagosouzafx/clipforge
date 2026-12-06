@@ -62,6 +62,23 @@ export interface TextLook {
   box?: boolean;
   boxOpacity?: number;
   emphColor?: string;
+  /** Mesclagem (mix-blend-mode) da parte base e da ênfase / linha de destaque. */
+  blend?: BlendMode;
+  emphBlend?: BlendMode;
+}
+
+export type BlendMode =
+  | "normal" | "multiply" | "screen" | "overlay" | "darken" | "lighten" | "color-dodge" | "color-burn"
+  | "hard-light" | "soft-light" | "difference" | "exclusion" | "hue" | "saturation" | "color" | "luminosity";
+
+export type PhraseAnim = "palavra" | "subir" | "pop" | "fade" | "impacto";
+
+/** Frase em destaque: estilo próprio para as frases marcadas na transcrição (tecla F). */
+export interface PhraseLook extends TextLook {
+  color?: string;
+  scale?: number;
+  y?: number;
+  anim?: PhraseAnim;
 }
 
 export interface CaptionLook extends TextLook {
@@ -91,6 +108,7 @@ export interface HookLook extends TextLook {
 export interface TextStyle {
   hook?: HookLook;
   captions?: CaptionLook;
+  phrase?: PhraseLook;
 }
 
 /** Patch de tipografia: null volta o campo ao padrão do estilo. */
@@ -98,6 +116,7 @@ export type LookPatch<T> = { [K in keyof T]?: T[K] | null };
 export interface TextStylePatch {
   hook?: LookPatch<HookLook>;
   captions?: LookPatch<CaptionLook>;
+  phrase?: LookPatch<PhraseLook>;
 }
 
 export interface FontInfo {
@@ -120,6 +139,8 @@ export interface Word {
   state: "in" | "cut" | "out";
   t: number | null;
   emph: boolean;
+  /** Dentro de uma frase em destaque. */
+  phrase?: boolean;
   /** Texto corrigido à mão no painel. */
   fixed?: boolean;
   /** Por que está fora do corte (só em state "cut"). */
@@ -299,7 +320,7 @@ export function fmtDuration(sec: number): string {
 /** Aplica um patch (null remove o campo) sobre o textStyle atual. */
 export function mergeTextStyle(cur: TextStyle, patch: TextStylePatch): TextStyle {
   const out: TextStyle = { ...cur };
-  for (const part of ["hook", "captions"] as const) {
+  for (const part of ["hook", "captions", "phrase"] as const) {
     const p = patch[part];
     if (!p) continue;
     const merged: Record<string, unknown> = { ...(cur[part] ?? {}) };
@@ -317,6 +338,7 @@ export function mergePatch(a: TextStylePatch, b: TextStylePatch): TextStylePatch
   return {
     ...(a.hook || b.hook ? { hook: { ...(a.hook ?? {}), ...(b.hook ?? {}) } } : {}),
     ...(a.captions || b.captions ? { captions: { ...(a.captions ?? {}), ...(b.captions ?? {}) } } : {}),
+    ...(a.phrase || b.phrase ? { phrase: { ...(a.phrase ?? {}), ...(b.phrase ?? {}) } } : {}),
   };
 }
 
@@ -329,6 +351,7 @@ export function withTextStyle(props: PlayerProps, ts: TextStyle): PlayerProps {
       ...ed,
       hook: ts.hook ? { ...(ed.hook ?? {}), look: ts.hook } : ed.hook,
       captionConfig: ts.captions ? { ...(ed.captionConfig ?? {}), look: ts.captions } : ed.captionConfig,
+      phraseLook: ts.phrase ?? ed.phraseLook,
     },
   };
 }

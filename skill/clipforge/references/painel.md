@@ -22,6 +22,8 @@ Padrões de um corte novo (preset `ivp-culto`): emenda **J-cut 350 ms**, pausas 
 | Ênfase na legenda em várias palavras | Na transcrição: Shift+clique seleciona um trecho, Ctrl+clique soma palavras soltas; tecla **E** (ou botão Ênfase) aplica em todas. |
 | Ênfase com zoom (punch-in) | Selecionar palavras na transcrição (ou o trecho na timeline) e tecla **Z**; cada bloco selecionado vira um zoom. Clique no vídeo define a âncora. |
 | Ênfase intercalada nas emendas | Inspector → Zoom → **Intercalar nas emendas**: depois de cada pausa ou palavra removida, alterna ênfase e plano normal (disfarça o corte, combina com o J-cut). Os trechos marcados com Z continuam valendo. |
+| Frase inteira com visual próprio | Selecionar as palavras na transcrição e tecla **F**: a frase sai da legenda e entra maior, com animação, cor, fontes e mesclagem próprias (aba **Legenda** → Frase em destaque). |
+| Mesclagem (blend mode) | Aba **Hook** ou **Legenda** → Texto: "Mesclar" separado para as linhas e o destaque do hook, as palavras e a ênfase da legenda, e a frase. |
 | Corrigir uma palavra da transcrição | Duplo clique na palavra (ou selecionar e **F2** / botão **Corrigir**), digitar e Enter; Esc cancela. Muda só o texto da legenda daquele corte (o tempo da palavra fica); entra no desfazer. |
 | Efeito do zoom de ênfase | Inspector → Zoom → **Efeito**: Pulso (entra e sai animado), Fixo (sem animação), Entrada (só a entrada animada, com duração e curva), Empurrão (aproximação lenta pelo trecho todo), Impacto (punch rápido com tremor curto). |
 | Editar hook, legenda, cores, posições | Inspector → Hook / Legenda / Texto. **Salvar como padrão do projeto** grava no preset do canal. |

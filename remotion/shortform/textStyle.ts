@@ -1,5 +1,4 @@
-import type React from "react";
-import { useEffect, useState } from "react";
+import React, { createContext, useContext, useEffect, useState } from "react";
 import { continueRender, delayRender, staticFile } from "remotion";
 
 /**
@@ -21,6 +20,62 @@ export interface TextLook {
   boxOpacity?: number;
   /** Cor da ênfase / linha de destaque. */
   emphColor?: string;
+  /** Modo de mesclagem (mix-blend-mode) do texto base e da ênfase / linha de destaque. */
+  blend?: BlendMode;
+  emphBlend?: BlendMode;
+}
+
+export type BlendMode =
+  | "normal" | "multiply" | "screen" | "overlay" | "darken" | "lighten" | "color-dodge" | "color-burn"
+  | "hard-light" | "soft-light" | "difference" | "exclusion" | "hue" | "saturation" | "color" | "luminosity";
+
+/** Frase em destaque (seleção na transcrição → "Frase"): estilo próprio, maior, com animação própria. */
+export interface PhraseLook extends TextLook {
+  /** Cor das palavras da frase (as com ênfase usam emphColor). */
+  color?: string;
+  /** Tamanho em relação à legenda normal (1 = igual). */
+  scale?: number;
+  /** Base do bloco, em % da altura (como a legenda). */
+  y?: number;
+  anim?: PhraseAnim;
+}
+
+export type PhraseAnim = "palavra" | "subir" | "pop" | "fade" | "impacto";
+export const PHRASE_DEFAULTS = { scale: 1.35, anim: "palavra" as PhraseAnim, color: "#FFFFFF" };
+
+/**
+ * Camadas de mesclagem: com blend definido, o texto é desenhado duas vezes (uma camada para a parte base e outra
+ * para a ênfase), cada uma com o próprio mix-blend-mode e a outra parte invisível no mesmo lugar. Mesclar no
+ * elemento da palavra não funciona: o contêiner da legenda (z-index, transform) isola o grupo e a palavra só
+ * mesclaria com o fundo transparente dele, não com o vídeo.
+ */
+export type BlendPart = "all" | "base" | "emph";
+const BlendPartContext = createContext<BlendPart>("all");
+export const useBlendPart = () => useContext(BlendPartContext);
+
+export const BlendLayers: React.FC<{
+  blend?: BlendMode;
+  emphBlend?: BlendMode;
+  zIndex: number;
+  children: React.ReactNode;
+}> = ({ blend, emphBlend, zIndex, children }) => {
+  const b = blend && blend !== "normal" ? blend : undefined;
+  const e = emphBlend && emphBlend !== "normal" ? emphBlend : undefined;
+  if (!b && !e) return React.createElement(React.Fragment, null, children);
+  const layer = (part: BlendPart, mode: BlendMode | undefined) =>
+    React.createElement(
+      "div",
+      { key: part, style: { position: "absolute", inset: 0, pointerEvents: "none", zIndex, mixBlendMode: mode ?? "normal" } },
+      React.createElement(BlendPartContext.Provider, { value: part }, children),
+    );
+  if (b === e) return layer("all", b);
+  return React.createElement(React.Fragment, null, layer("base", b), layer("emph", e));
+};
+
+/** Esconde (sem tirar do layout) a parte que não é desta camada. */
+export function partVisibility(part: BlendPart, emph: boolean): React.CSSProperties {
+  if (part === "all") return {};
+  return (part === "emph") === emph ? {} : { visibility: "hidden" };
 }
 
 /** Legenda: posição (y = distância da base, em % da altura), alinhamento, largura, escala e palavras por linha. */
@@ -141,9 +196,9 @@ export function captionBox(
 export function applyLook(
   base: React.CSSProperties,
   look: TextLook | undefined,
-  opts: { emph?: boolean; glowColor?: string; allowBox?: boolean } = {},
+  opts: { emph?: boolean; glowColor?: string; allowBox?: boolean; part?: BlendPart } = {},
 ): React.CSSProperties {
-  if (!look) return base;
+  if (!look) return { ...base, ...partVisibility(opts.part ?? "all", Boolean(opts.emph)) };
   const out: React.CSSProperties = { ...base };
   const fallback = (base.fontFamily as string) || "sans-serif";
   const font = opts.emph && look.emphFont ? look.emphFont : look.font;
@@ -176,5 +231,5 @@ export function applyLook(
     out.boxDecorationBreak = "clone";
     out.WebkitBoxDecorationBreak = "clone";
   }
-  return out;
+  return { ...out, ...partVisibility(opts.part ?? "all", Boolean(opts.emph)) };
 }

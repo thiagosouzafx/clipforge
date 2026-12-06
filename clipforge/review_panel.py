@@ -1118,7 +1118,7 @@ class ReviewPanelHandler(BaseHTTPRequestHandler):
                     "history": ce.history_counts(job, cid)}
         labels = {"edges": "bordas", "silences": "pausas", "span": "trecho", "emphasis": "ênfase", "hook": "hook",
                   "cover": "capa", "style": "estilo", "textstyle": "texto", "visual-all": "visual em todos",
-                  "joins": "emenda", "zoom": "zoom", "word": "correção de palavra", "zoomseg": "ênfase", "gap": "ajuste de pausa"}
+                  "joins": "emenda", "zoom": "zoom", "word": "correção de palavra", "zoomseg": "ênfase", "gap": "ajuste de pausa", "phrase": "frase em destaque"}
         snaps = None
         if action in labels:
             targets = [cid]
@@ -1177,6 +1177,10 @@ class ReviewPanelHandler(BaseHTTPRequestHandler):
             on = payload.get("on")
             res = ce.toggle_zoom_segment(job, cid, float(payload["start"]), float(payload["end"]),
                                          None if on is None else bool(on), payload.get("override"))
+        elif action == "phrase":
+            on = payload.get("on")
+            res = ce.mark_phrases(job, cid, [(float(x["start"]), float(x["end"])) for x in payload.get("spans") or []],
+                                  None if on is None else bool(on))
         elif action == "gap":
             res = ce.trim_gap(job, cid, float(payload["start"]), float(payload["end"]),
                               float(payload["new_start"]), float(payload["new_end"]))

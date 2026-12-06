@@ -1260,6 +1260,46 @@
                     },
                     "labelUppercase": {
                       "type": "boolean"
+                    },
+                    "blend": {
+                      "enum": [
+                        "normal",
+                        "multiply",
+                        "screen",
+                        "overlay",
+                        "darken",
+                        "lighten",
+                        "color-dodge",
+                        "color-burn",
+                        "hard-light",
+                        "soft-light",
+                        "difference",
+                        "exclusion",
+                        "hue",
+                        "saturation",
+                        "color",
+                        "luminosity"
+                      ]
+                    },
+                    "emphBlend": {
+                      "enum": [
+                        "normal",
+                        "multiply",
+                        "screen",
+                        "overlay",
+                        "darken",
+                        "lighten",
+                        "color-dodge",
+                        "color-burn",
+                        "hard-light",
+                        "soft-light",
+                        "difference",
+                        "exclusion",
+                        "hue",
+                        "saturation",
+                        "color",
+                        "luminosity"
+                      ]
                     }
                   }
                 },
@@ -1329,7 +1369,174 @@
                       "type": "integer",
                       "minimum": 1,
                       "maximum": 6
+                    },
+                    "blend": {
+                      "enum": [
+                        "normal",
+                        "multiply",
+                        "screen",
+                        "overlay",
+                        "darken",
+                        "lighten",
+                        "color-dodge",
+                        "color-burn",
+                        "hard-light",
+                        "soft-light",
+                        "difference",
+                        "exclusion",
+                        "hue",
+                        "saturation",
+                        "color",
+                        "luminosity"
+                      ]
+                    },
+                    "emphBlend": {
+                      "enum": [
+                        "normal",
+                        "multiply",
+                        "screen",
+                        "overlay",
+                        "darken",
+                        "lighten",
+                        "color-dodge",
+                        "color-burn",
+                        "hard-light",
+                        "soft-light",
+                        "difference",
+                        "exclusion",
+                        "hue",
+                        "saturation",
+                        "color",
+                        "luminosity"
+                      ]
                     }
+                  }
+                },
+                "phrase": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "font": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9 _./()+-]+\\.(ttf|otf|woff2?)$",
+                      "maxLength": 160
+                    },
+                    "emphFont": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9 _./()+-]+\\.(ttf|otf|woff2?)$",
+                      "maxLength": 160
+                    },
+                    "uppercase": {
+                      "type": "boolean"
+                    },
+                    "shadow": {
+                      "type": "boolean"
+                    },
+                    "stroke": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 12
+                    },
+                    "glow": {
+                      "type": "boolean"
+                    },
+                    "box": {
+                      "type": "boolean"
+                    },
+                    "boxOpacity": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    "emphColor": {
+                      "type": "string",
+                      "pattern": "^#[0-9a-fA-F]{6}$"
+                    },
+                    "y": {
+                      "type": "number",
+                      "minimum": 3,
+                      "maximum": 85
+                    },
+                    "scale": {
+                      "type": "number",
+                      "minimum": 0.5,
+                      "maximum": 3
+                    },
+                    "blend": {
+                      "enum": [
+                        "normal",
+                        "multiply",
+                        "screen",
+                        "overlay",
+                        "darken",
+                        "lighten",
+                        "color-dodge",
+                        "color-burn",
+                        "hard-light",
+                        "soft-light",
+                        "difference",
+                        "exclusion",
+                        "hue",
+                        "saturation",
+                        "color",
+                        "luminosity"
+                      ]
+                    },
+                    "emphBlend": {
+                      "enum": [
+                        "normal",
+                        "multiply",
+                        "screen",
+                        "overlay",
+                        "darken",
+                        "lighten",
+                        "color-dodge",
+                        "color-burn",
+                        "hard-light",
+                        "soft-light",
+                        "difference",
+                        "exclusion",
+                        "hue",
+                        "saturation",
+                        "color",
+                        "luminosity"
+                      ]
+                    },
+                    "color": {
+                      "type": "string",
+                      "pattern": "^#[0-9a-fA-F]{6}$"
+                    },
+                    "anim": {
+                      "enum": [
+                        "palavra",
+                        "subir",
+                        "pop",
+                        "fade",
+                        "impacto"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "phraseSegments": {
+              "type": "array",
+              "maxItems": 64,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "sourceStart",
+                  "sourceEnd"
+                ],
+                "properties": {
+                  "sourceStart": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "sourceEnd": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
                   }
                 }
               }

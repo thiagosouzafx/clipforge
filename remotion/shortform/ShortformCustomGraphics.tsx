@@ -1,7 +1,7 @@
 import React from "react";
 import { AbsoluteFill, Audio, Easing, Img, OffthreadVideo, Sequence, interpolate, spring, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
 import { measureTextWidth } from "../captions/measure";
-import { HOOK_DEFAULTS, SAFE_AREA, applyLook, fontFamilyFor, type HookLook } from "./textStyle";
+import { HOOK_DEFAULTS, SAFE_AREA, applyLook, fontFamilyFor, partVisibility, useBlendPart, type HookLook } from "./textStyle";
 
 const FLASH_DURATION = 5;
 
@@ -87,6 +87,7 @@ export const HookIntro: React.FC<{
 }> = ({ text, label, styleMode = "outline", accent = "#ff7713", endSec = 4.2, lines: authored, accentLine, look }) => {
   const frame = useCurrentFrame();
   const { fps, width, height } = useVideoConfig();
+  const part = useBlendPart();
   const scale = look?.scale ?? 1;
   const baseSize = Math.round(62 * scale);
   const maxWidthPct = look?.maxWidth ?? HOOK_DEFAULTS.maxWidth;
@@ -162,7 +163,7 @@ export const HookIntro: React.FC<{
     }
     if (look) base = { fontFamily: "'Poppins', sans-serif", ...base };
     return (
-      <span key={li} style={applyLook(base, look, { emph: isAccent, glowColor: isAccent ? color : "#FFFFFF", allowBox })}>
+      <span key={li} style={applyLook(base, look, { emph: isAccent, glowColor: isAccent ? color : "#FFFFFF", allowBox, part })}>
         {ln}
       </span>
     );
@@ -188,6 +189,7 @@ export const HookIntro: React.FC<{
         fontStyle: "normal",
         WebkitTextStroke: "0px transparent",
         textShadow: "none",
+        ...partVisibility(part, false),
       }}
     >
       {label}

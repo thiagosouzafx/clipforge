@@ -1,5 +1,5 @@
 import React from "react";
-import { applyLook, captionBox, type CaptionLook, type TextLook } from "./textStyle";
+import { applyLook, captionBox, useBlendPart, type CaptionLook, type TextLook } from "./textStyle";
 import { Audio, Easing, Sequence, interpolate, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
 import { ShortformPencilOutline } from "./ShortformPencilOutline";
 import type { StackedCue, StackedCueWord } from "./types";
@@ -29,6 +29,7 @@ const StackWord: React.FC<{
   look?: TextLook;
 }> = ({ w, cueStartFrame, styleVariant, boost, isEmph, accent, look }) => {
   const frame = useCurrentFrame();
+  const part = useBlendPart();
   const { fps } = useVideoConfig();
   const wordFrame = Math.max(0, Math.round((w.fromMs / 1000) * fps) - cueStartFrame);
   const p = interpolate(frame, [wordFrame, wordFrame + 8], [0, 1], {
@@ -77,7 +78,7 @@ const StackWord: React.FC<{
         transform: `translateY(${y.toFixed(1)}px)`,
         filter: blur > 0.2 ? `blur(${blur.toFixed(1)}px)` : undefined,
         lineHeight: 1.08,
-        ...applyLook(styleObj, look, { emph: styleVariant === 2 || isEmph, glowColor: styleVariant === 2 || isEmph ? accent : "#FFFFFF", allowBox: false }),
+        ...applyLook(styleObj, look, { emph: styleVariant === 2 || isEmph, glowColor: styleVariant === 2 || isEmph ? accent : "#FFFFFF", allowBox: false, part }),
       }}
     >
       {w.text}
@@ -94,10 +95,12 @@ export const ShortformStackedCaptions: React.FC<{
 }> = ({ cues, accent = "#ff7713", enableSfx = true, bottomPct = 24, look }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
+  // Na camada da ênfase (mesclagem) o efeito sonoro e o contorno a lápis não se repetem.
+  const part = useBlendPart();
 
   return (
     <>
-      {enableSfx &&
+      {enableSfx && part !== "emph" &&
         cues.map((cue) => {
           const sf = Math.max(0, Math.round((cue.startMs / 1000) * fps));
           const dur = Math.max(8, Math.round(((cue.endMs - cue.startMs) / 1000) * fps));
@@ -157,7 +160,7 @@ export const ShortformStackedCaptions: React.FC<{
                 >
                   {ln.map((w, wi) => (
                     <span key={`${li}-${wi}`} style={{ position: "relative", display: "inline-block" }}>
-                      {isOutlineSolo && (
+                      {isOutlineSolo && part !== "emph" && (
                         <ShortformPencilOutline elapsedFrames={localFrame} durationFrames={12} color="#39E508" />
                       )}
                       <StackWord

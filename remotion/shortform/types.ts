@@ -95,6 +95,9 @@ export interface ShortformEditData {
   inserts?: Array<{ ref?: string; src: string; start: number; end: number; label?: string }>;
   behind?: Array<{ ref?: string; kind?: "words" | "image"; words?: string[]; src?: string; start: number; dur: number }>;
   wordAccents?: Array<{ ref: string; text: string; start: number; end: number }>;
+  /** Frases em destaque (segundos de saída) e o estilo delas (presentation.textStyle.phrase). */
+  phrases?: Array<{ start: number; end: number }>;
+  phraseLook?: Record<string, unknown>;
   splitInserts?: Array<{ ref?: string; src?: string; label?: string; start: number; end: number }>;
   splitVideos?: Array<{ ref?: string; src?: string; label?: string; start: number; end: number }>;
 }

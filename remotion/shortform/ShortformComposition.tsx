@@ -6,6 +6,7 @@ import {
   OffthreadVideo,
   Sequence,
   interpolate,
+  spring,
   staticFile,
   useCurrentFrame,
   useVideoConfig,
@@ -15,7 +16,17 @@ import { BehindWordsOverlay, CoverOverlay, CutFlashes, HookIntro, InsertsOverlay
 import { ShortformScatterCaptions } from "./ShortformScatterCaptions";
 import { ShortformSimpleCaptions } from "./ShortformSimpleCaptions";
 import { ShortformStackedCaptions } from "./ShortformStackedCaptions";
-import { applyLook, captionBox, useLookFonts, type CaptionLook, type HookLook } from "./textStyle";
+import {
+  BlendLayers,
+  PHRASE_DEFAULTS,
+  applyLook,
+  captionBox,
+  useBlendPart,
+  useLookFonts,
+  type CaptionLook,
+  type HookLook,
+  type PhraseLook,
+} from "./textStyle";
 import type { ShortformEditData, ShortformProps, ShortformTrackPoint, ShortformWord, StackedCue } from "./types";
 
 const KaraokeCaptions: React.FC<{
@@ -27,6 +38,7 @@ const KaraokeCaptions: React.FC<{
   const perLine = look?.wordsPerLine ?? 3;
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
+  const part = useBlendPart();
   const nowMs = (frame / fps) * 1000;
 
   const lines = React.useMemo(() => {
@@ -84,11 +96,121 @@ const KaraokeCaptions: React.FC<{
               lineHeight: 1.08,
               color: emphasized ? accent : isCurrent ? "#FFFFFF" : "rgba(255,255,255,0.88)",
               opacity: p,
-              transform: `translateY(${((1 - p) * 34).toFixed(1)}px) scale(${isCurrent ? 1.04 : 1})`,
+              // Só sobe ao entrar; sem "scale" na palavra falada (o encolher depois dela era o tranco feio).
+              transform: `translateY(${((1 - p) * 34).toFixed(1)}px)`,
               textShadow: emphasized
                 ? `0 5px 24px ${accent}77, 0 4px 16px rgba(0,0,0,0.92)`
                 : "0 5px 20px rgba(0,0,0,0.92)",
-            }, look, { emph: emphasized, glowColor: emphasized ? accent : "#FFFFFF" })}
+            }, look, { emph: emphasized, glowColor: emphasized ? accent : "#FFFFFF", part })}
+          >
+            {w.text}
+          </span>
+        );
+      })}
+    </div>
+  );
+};
+
+type Phrase = { start: number; end: number };
+const PHRASE_TAIL_SEC = 0.35;
+const wordMidSec = (w: ShortformWord) => (w.startMs + w.endMs) / 2000;
+const inPhrase = (w: ShortformWord, ph: Phrase) => wordMidSec(w) >= ph.start - 0.02 && wordMidSec(w) <= ph.end + 0.02;
+
+/** Frase em destaque: some da legenda normal e entra com estilo, tamanho, cor, mesclagem e animação próprios. */
+const PhraseCaptions: React.FC<{
+  phrases: Phrase[];
+  words: ShortformWord[];
+  accent: string;
+  bottomPct: number;
+  look?: PhraseLook;
+}> = ({ phrases, words, accent, bottomPct, look }) => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const part = useBlendPart();
+  const tSec = frame / fps;
+  const ph = phrases.find((p) => tSec >= p.start - 0.05 && tSec <= p.end + PHRASE_TAIL_SEC);
+  if (!ph) return null;
+  const list = words.filter((w) => inPhrase(w, ph));
+  if (!list.length) return null;
+  const anim = look?.anim ?? PHRASE_DEFAULTS.anim;
+  const size = Math.round(61 * (look?.scale ?? PHRASE_DEFAULTS.scale));
+  const startF = Math.round(ph.start * fps);
+  const f = frame - startF;
+  const enter = spring({ frame: f, fps, config: { damping: 14, stiffness: 190, mass: 0.7 } });
+  const exit = interpolate(tSec, [ph.end + PHRASE_TAIL_SEC - 0.2, ph.end + PHRASE_TAIL_SEC], [1, 0], {
+    extrapolateLeft: "clamp",
+    extrapolateRight: "clamp",
+  });
+  let blockOp = 1;
+  let blockT = "";
+  if (anim === "subir") {
+    blockOp = Math.min(1, f / 5);
+    blockT = `translateY(${((1 - enter) * 60).toFixed(1)}px)`;
+  } else if (anim === "pop") {
+    blockOp = Math.min(1, f / 3);
+    blockT = `scale(${(0.7 + 0.3 * enter).toFixed(3)})`;
+  } else if (anim === "fade") {
+    blockOp = interpolate(f, [0, 8], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
+  } else if (anim === "impacto") {
+    const k = interpolate(f, [0, 5], [1.35, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp", easing: Easing.out(Easing.cubic) });
+    const amp = f < 9 ? 8 * (1 - f / 9) : 0;
+    blockOp = Math.min(1, (f + 1) / 2);
+    blockT = `translate(${(Math.sin(f * 2.7) * amp).toFixed(1)}px, ${(Math.cos(f * 2.1) * amp * 0.6).toFixed(1)}px) scale(${k.toFixed(3)})`;
+  }
+  const box = captionBox(look as CaptionLook | undefined, bottomPct, 72, blockT);
+  return (
+    <div
+      style={{
+        position: "absolute",
+        left: 72,
+        right: 72,
+        bottom: `${look?.y ?? bottomPct}%`,
+        display: "flex",
+        flexWrap: "wrap",
+        justifyContent: "center",
+        alignItems: "baseline",
+        gap: "6px 20px",
+        pointerEvents: "none",
+        zIndex: 56,
+        opacity: Math.min(blockOp, exit),
+        ...box,
+        // A escala da frase é o tamanho da fonte (look.scale), não um transform no bloco.
+        transform: blockT || undefined,
+        transformOrigin: "50% 100%",
+      }}
+    >
+      {list.map((w, i) => {
+        const emph = Boolean(w.emphasized);
+        let op = 1;
+        let t = "";
+        if (anim === "palavra") {
+          const wf = frame - Math.round((w.startMs / 1000) * fps);
+          const pop = spring({ frame: wf, fps, config: { damping: 13, stiffness: 220, mass: 0.6 } });
+          op = wf < 0 ? 0 : Math.min(1, (wf + 1) / 3);
+          t = `translateY(${((1 - pop) * 26).toFixed(1)}px) scale(${(0.72 + 0.28 * Math.min(1, pop)).toFixed(3)})`;
+        }
+        return (
+          <span
+            key={i}
+            style={{
+              display: "inline-block",
+              opacity: op,
+              transform: t || undefined,
+              transformOrigin: "50% 100%",
+              ...applyLook(
+                {
+                  fontFamily: "'Poppins', sans-serif",
+                  fontWeight: 900,
+                  fontSize: size,
+                  lineHeight: 1.04,
+                  textTransform: "uppercase",
+                  color: emph ? look?.emphColor ?? accent : look?.color ?? PHRASE_DEFAULTS.color,
+                  textShadow: "0 6px 26px rgba(0,0,0,0.9)",
+                },
+                look,
+                { emph, glowColor: emph ? look?.emphColor ?? accent : look?.color ?? "#FFFFFF", part },
+              ),
+            }}
           >
             {w.text}
           </span>
@@ -258,9 +380,18 @@ export const ShortformComposition: React.FC<ShortformProps> = (props) => {
   const capLook = editData.captionConfig?.look as CaptionLook | undefined;
   const hookLook = editData.hook?.look as HookLook | undefined;
   const capAccent = capLook?.emphColor || accent;
-  const lookFontsReady = useLookFonts([capLook?.font, capLook?.emphFont, hookLook?.font, hookLook?.emphFont, hookLook?.labelFont]);
+  const phraseLook = editData.phraseLook as PhraseLook | undefined;
+  const phrases = Array.isArray(editData.phrases) ? editData.phrases : [];
+  const lookFontsReady = useLookFonts([
+    capLook?.font, capLook?.emphFont, hookLook?.font, hookLook?.emphFont, hookLook?.labelFont, phraseLook?.font, phraseLook?.emphFont,
+  ]);
   const capStyle = (editData.captionStyle || styleCfg.captions || "karaoke") as string;
-  const words: ShortformWord[] = Array.isArray(props.captions) ? props.captions : [];
+  const allWords: ShortformWord[] = Array.isArray(props.captions) ? props.captions : [];
+  // As palavras de uma frase em destaque saem da legenda normal (a frase entra no lugar delas).
+  const words = React.useMemo(
+    () => (phrases.length ? allWords.filter((w) => !phrases.some((ph) => inPhrase(w, ph))) : allWords),
+    [allWords, phrases],
+  );
   const cues: StackedCue[] = Array.isArray(props.cues) ? props.cues : [];
 
   const proxyOffsetSec = Math.max(0, (props.inPointSeconds || 0) - (props.proxyHeadroomStart || 0));
@@ -332,6 +463,7 @@ export const ShortformComposition: React.FC<ShortformProps> = (props) => {
       clipSec <= (hookLook?.endSec ?? (editData.hook?.endSec || 4.2)),
   );
   const captionBottomPct = hookActive ? 25 : 22;
+  const phraseActive = phrases.some((ph) => clipSec >= ph.start - 0.05 && clipSec <= ph.end + PHRASE_TAIL_SEC);
 
   return (
     <AbsoluteFill style={{ backgroundColor: "#06080F", overflow: "hidden", opacity: fontsReady && lookFontsReady ? 1 : 0.99 }}>
@@ -399,6 +531,7 @@ export const ShortformComposition: React.FC<ShortformProps> = (props) => {
       {cover && <CoverOverlay editData={editData} accent={accent} look={hookLook} fallbackTitle={props.title} />}
 
       {!cover && editData.hook?.text && editData.hook?.enabled !== false && (
+        <BlendLayers blend={hookLook?.blend} emphBlend={hookLook?.emphBlend} zIndex={60}>
         <HookIntro
           text={editData.hook.text}
           label={editData.hook.label}
@@ -409,10 +542,12 @@ export const ShortformComposition: React.FC<ShortformProps> = (props) => {
           accentLine={editData.hook.accentLine}
           look={hookLook}
         />
+        </BlendLayers>
       )}
 
       {!cover && (<>
-      {editData.captionsEnabled !== false && capStyle !== "none" && capStyle === "stacked" && cues.length > 0 && (
+      <BlendLayers blend={capLook?.blend} emphBlend={capLook?.emphBlend} zIndex={55}>
+      {editData.captionsEnabled !== false && capStyle !== "none" && capStyle === "stacked" && cues.length > 0 && !phraseActive && (
         <ShortformStackedCaptions cues={cues} accent={capAccent} bottomPct={captionBottomPct} look={capLook} />
       )}
       {editData.captionsEnabled !== false && capStyle === "karaoke" && (
@@ -423,6 +558,12 @@ export const ShortformComposition: React.FC<ShortformProps> = (props) => {
       )}
       {editData.captionsEnabled !== false && (capStyle === "simples" || capStyle === "serifada" || capStyle === "classica") && (
         <ShortformSimpleCaptions words={words} variant={capStyle} accent={capAccent} bottomPct={captionBottomPct} look={capLook} />
+      )}
+      </BlendLayers>
+      {phrases.length > 0 && (
+        <BlendLayers blend={phraseLook?.blend} emphBlend={phraseLook?.emphBlend} zIndex={56}>
+          <PhraseCaptions phrases={phrases} words={allWords} accent={capAccent} bottomPct={captionBottomPct} look={phraseLook} />
+        </BlendLayers>
       )}
 
       <CutFlashes cutFrames={cutFrames} />

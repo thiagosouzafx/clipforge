@@ -1,8 +1,8 @@
 import { isOut } from "../lib";
-import { AlertTriangle, Check, X } from "lucide-react";
+import { AlertTriangle, Check, Redo2, Undo2, X } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import type { Clip, ClipStyle, Review, StyleOption, TextStyle } from "../api";
-import { TextPanel, type TextHandlers } from "./TextPanel";
+import { CaptionTextPanel, HookTextPanel, PhraseTextPanel, type TextHandlers } from "./TextPanel";
 import { ZoomPanel, type ZoomHandlers } from "./ZoomPanel";
 import { fmtDuration, fmtTime } from "../api";
 import { cn } from "../lib";
@@ -241,68 +241,69 @@ export interface StyleHandlers {
   onCoverView: (on: boolean) => void;
 }
 
-function StylePanel({ clip, busy, handlers }: { clip: Clip; busy: boolean; handlers: StyleHandlers }) {
-  const { captions, headlines } = clip.style_options;
-  const locked = busy || isOut(clip.status) || clip.status === "renderizado";
+const isLockedStyle = (clip: Clip, busy: boolean) => busy || isOut(clip.status) || clip.status === "renderizado";
+
+function CaptionPresets({ clip, busy, handlers }: { clip: Clip; busy: boolean; handlers: StyleHandlers }) {
+  return (
+    <PresetGrid kind="captions" options={clip.style_options.captions} value={clip.style.captions} disabled={isLockedStyle(clip, busy)}
+      onPick={(id) => handlers.onStyle({ captions: id })} />
+  );
+}
+
+function HookPresets({ clip, busy, handlers }: { clip: Clip; busy: boolean; handlers: StyleHandlers }) {
+  const locked = isLockedStyle(clip, busy);
+  return (
+    <div className="space-y-3">
+      <PresetGrid kind="headlines" options={clip.style_options.headlines} value={clip.style.headline} disabled={locked}
+        onPick={(id) => handlers.onStyle({ headline: id })} />
+      {clip.style.headline !== "none" && <HookEditor clip={clip} busy={locked} onSave={handlers.onHook} />}
+    </div>
+  );
+}
+
+function Effects({ clip, busy, handlers }: { clip: Clip; busy: boolean; handlers: StyleHandlers }) {
+  const locked = isLockedStyle(clip, busy);
   const els = clip.style.elements || {};
   return (
-    <div className="space-y-5 px-4 pb-6">
-      <div>
-        <div className="mb-2 text-[12px] text-muted">Legenda</div>
-        <PresetGrid kind="captions" options={captions} value={clip.style.captions} disabled={locked}
-          onPick={(id) => handlers.onStyle({ captions: id })} />
-      </div>
-      {headlines.length > 0 && (
-        <div>
-          <div className="mb-2 text-[12px] text-muted">Hook na tela</div>
-          <PresetGrid kind="headlines" options={headlines} value={clip.style.headline} disabled={locked}
-            onPick={(id) => handlers.onStyle({ headline: id })} />
-          {clip.style.headline !== "none" && (
-            <div className="mt-3">
-              <HookEditor clip={clip} busy={locked} onSave={handlers.onHook} />
-            </div>
-          )}
+    <ul className="space-y-0.5">
+      {ELEMENTS.map((el) => (
+        <li key={el.id}>
+          <label className="flex h-7 cursor-pointer items-center gap-2 text-fg">
+            <input
+              type="checkbox"
+              className="accent-[#F5A524]"
+              disabled={locked}
+              checked={Boolean(els[el.id])}
+              onChange={(e) => handlers.onStyle({ elements: { ...els, [el.id]: e.target.checked } })}
+            />
+            {el.name}
+          </label>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Cover({ clip, busy, handlers }: { clip: Clip; busy: boolean; handlers: StyleHandlers }) {
+  const locked = isLockedStyle(clip, busy);
+  return (
+    <div>
+      <div className="flex items-center justify-between">
+        <span className="text-fg tabular-nums">
+          {clip.cover_frame != null ? fmtTime(clip.cover_frame / 30) : <span className="text-muted">não definida</span>}
+        </span>
+        <div className="flex gap-1.5">
+          <Button size="sm" disabled={!clip.dressed} onClick={() => handlers.onCoverView(!handlers.coverView)}>
+            {handlers.coverView ? "Voltar ao vídeo" : "Ver capa"}
+          </Button>
+          <Button size="sm" disabled={locked} onClick={handlers.onCover}>
+            Usar este frame
+          </Button>
         </div>
-      )}
-      <div>
-        <div className="mb-1.5 text-[12px] text-muted">Movimento e efeitos</div>
-        <ul className="space-y-0.5">
-          {ELEMENTS.map((el) => (
-            <li key={el.id}>
-              <label className="flex h-7 cursor-pointer items-center gap-2 text-fg">
-                <input
-                  type="checkbox"
-                  className="accent-[#F5A524]"
-                  disabled={locked}
-                  checked={Boolean(els[el.id])}
-                  onChange={(e) => handlers.onStyle({ elements: { ...els, [el.id]: e.target.checked } })}
-                />
-                {el.name}
-              </label>
-            </li>
-          ))}
-        </ul>
       </div>
-      <div>
-        <div className="mb-1.5 text-[12px] text-muted">Capa</div>
-        <div className="flex items-center justify-between">
-          <span className="text-fg tabular-nums">
-            {clip.cover_frame != null ? fmtTime(clip.cover_frame / 30) : <span className="text-muted">não definida</span>}
-          </span>
-          <div className="flex gap-1.5">
-            <Button size="sm" disabled={!clip.dressed} onClick={() => handlers.onCoverView(!handlers.coverView)}>
-              {handlers.coverView ? "Voltar ao vídeo" : "Ver capa"}
-            </Button>
-            <Button size="sm" disabled={locked} onClick={handlers.onCover}>
-              Usar este frame
-            </Button>
-          </div>
-        </div>
-        <p className="mt-1.5 text-[12px] text-muted">
-          A capa é o frame escolhido sem legenda, com o hook diagramado. Rosto e texto ficam dentro da área 3:4 (a grade do
-          perfil), marcada em tracejado na prévia.
-        </p>
-      </div>
+      <p className="mt-1.5 text-[12px] text-muted">
+        Frame sem legenda, com o hook diagramado. Rosto e texto ficam dentro da área 3:4 tracejada na prévia.
+      </p>
     </div>
   );
 }
@@ -325,30 +326,8 @@ function VisualBar({ clip, busy, handlers }: { clip: Clip; busy: boolean; handle
     setError(null);
   }, [clip.id]);
   const locked = busy || !clip.dressed || isOut(clip.status);
-  const h = clip.history;
   return (
-    <div className="space-y-2 border-b border-border px-4 py-3">
-      <div className="flex items-center justify-between text-[12px] text-muted">
-        <span>Histórico deste corte</span>
-        <div className="flex gap-1">
-          <button
-            className="rounded-[6px] px-2 py-0.5 hover:bg-bg hover:text-fg disabled:opacity-40 disabled:hover:bg-transparent"
-            disabled={busy || !h?.undo}
-            onClick={handlers.onUndo}
-            title={h?.undo ? `Desfazer ${h.undoLabel ?? "ajuste"} (Ctrl+Z)` : "Nada para desfazer"}
-          >
-            ↶ Desfazer{h?.undo ? ` · ${h.undo}` : ""}
-          </button>
-          <button
-            className="rounded-[6px] px-2 py-0.5 hover:bg-bg hover:text-fg disabled:opacity-40 disabled:hover:bg-transparent"
-            disabled={busy || !h?.redo}
-            onClick={handlers.onRedo}
-            title={h?.redo ? `Refazer ${h.redoLabel ?? "ajuste"} (Ctrl+Shift+Z)` : "Nada para refazer"}
-          >
-            ↷ Refazer{h?.redo ? ` · ${h.redo}` : ""}
-          </button>
-        </div>
-      </div>
+    <div className="space-y-2 border-t border-border bg-surface px-4 py-3">
       <div className="flex gap-2">
         <Button
           size="sm"
@@ -366,10 +345,10 @@ function VisualBar({ clip, busy, handlers }: { clip: Clip; busy: boolean; handle
             }
           }}
         >
-          Usar este visual em todos os cortes
+          Usar em todos os cortes
         </Button>
         <Button size="sm" variant="ghost" disabled={locked} onClick={handlers.onSaveDefault} title="Grava em presets/ivp-culto.yaml">
-          Salvar como padrão do projeto
+          Salvar como padrão
         </Button>
       </div>
       {error && <p className="text-[12px] text-discarded">{error}</p>}
@@ -419,6 +398,47 @@ function VisualBar({ clip, busy, handlers }: { clip: Clip; busy: boolean; handle
   );
 }
 
+type Tab = "corte" | "legenda" | "hook" | "movimento";
+const TABS: { id: Tab; label: string }[] = [
+  { id: "corte", label: "Corte" },
+  { id: "legenda", label: "Legenda" },
+  { id: "hook", label: "Hook" },
+  { id: "movimento", label: "Movimento" },
+];
+const TAB_KEY = "clipforge.inspector.tab";
+
+/** Bloco de uma aba: título discreto e conteúdo; a borda separa um bloco do outro. */
+function Block({ title, right, children }: { title?: string; right?: ReactNode; children: ReactNode }) {
+  return (
+    <section className="border-b border-border px-4 pb-5 pt-1 last:border-b-0">
+      {title && (
+        <SectionLabel className="-mx-4" right={right}>
+          {title}
+        </SectionLabel>
+      )}
+      {children}
+    </section>
+  );
+}
+
+/** Desfazer/refazer sempre à mão, no topo, ao lado das abas. */
+function History({ clip, busy, handlers }: { clip: Clip; busy: boolean; handlers: VisualHandlers }) {
+  const h = clip.history;
+  const cls = "flex size-7 items-center justify-center rounded-[6px] text-muted hover:bg-surface-2 hover:text-fg disabled:opacity-30 disabled:hover:bg-transparent";
+  return (
+    <div className="flex gap-0.5">
+      <button className={cls} disabled={busy || !h?.undo} onClick={handlers.onUndo} aria-label="Desfazer"
+        title={h?.undo ? `Desfazer ${h.undoLabel ?? "ajuste"} (Ctrl+Z) · ${h.undo} no histórico` : "Nada para desfazer"}>
+        <Undo2 className="size-4" />
+      </button>
+      <button className={cls} disabled={busy || !h?.redo} onClick={handlers.onRedo} aria-label="Refazer"
+        title={h?.redo ? `Refazer ${h.redoLabel ?? "ajuste"} (Ctrl+Shift+Z)` : "Nada para refazer"}>
+        <Redo2 className="size-4" />
+      </button>
+    </div>
+  );
+}
+
 export function Inspector({
   clip,
   busy,
@@ -438,20 +458,81 @@ export function Inspector({
   zoomHandlers: ZoomHandlers;
   picking: boolean;
 }) {
+  const [tab, setTab] = useState<Tab>(() => {
+    const saved = localStorage.getItem(TAB_KEY) as Tab | null;
+    return saved && TABS.some((t) => t.id === saved) ? saved : "legenda";
+  });
+  useEffect(() => localStorage.setItem(TAB_KEY, tab), [tab]);
+  const hasHook = clip.style_options.headlines.length > 0;
   return (
-    <aside className="flex min-h-0 flex-col overflow-y-auto border-l border-border bg-surface">
+    <aside className="flex min-h-0 flex-col border-l border-border bg-surface">
+      <div className="flex h-10 shrink-0 items-center justify-between border-b border-border pl-2 pr-2">
+        <div role="tablist" aria-label="Ajustes do corte" className="flex h-full">
+          {TABS.filter((t) => t.id !== "hook" || hasHook).map((t) => (
+            <button
+              key={t.id}
+              role="tab"
+              aria-selected={tab === t.id}
+              onClick={() => setTab(t.id)}
+              className={cn(
+                "relative px-2.5 text-[13px] transition-colors",
+                tab === t.id ? "text-fg after:absolute after:inset-x-2.5 after:bottom-0 after:h-0.5 after:bg-accent" : "text-muted hover:text-fg",
+              )}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+        <History clip={clip} busy={busy} handlers={visualHandlers} />
+      </div>
+      <div role="tabpanel" className="min-h-0 flex-1 overflow-y-auto">
+        {tab === "corte" && (
+          <>
+            <div className="pt-3">
+              <Editorial clip={clip} />
+            </div>
+            <Block title="Capa">
+              <Cover clip={clip} busy={busy} handlers={handlers} />
+            </Block>
+          </>
+        )}
+        {tab === "legenda" && (
+          <>
+            <Block title="Estilo">
+              <CaptionPresets clip={clip} busy={busy} handlers={handlers} />
+            </Block>
+            <Block title="Texto">
+              <CaptionTextPanel clip={clip} ts={ts} busy={busy} handlers={textHandlers} />
+            </Block>
+            <Block title="Frase em destaque">
+              <PhraseTextPanel clip={clip} ts={ts} busy={busy} handlers={textHandlers} />
+            </Block>
+          </>
+        )}
+        {tab === "hook" && hasHook && (
+          <>
+            <Block title="Estilo e texto">
+              <HookPresets clip={clip} busy={busy} handlers={handlers} />
+            </Block>
+            {clip.style.headline !== "none" && (
+              <Block title="Visual">
+                <HookTextPanel clip={clip} ts={ts} busy={busy} handlers={textHandlers} />
+              </Block>
+            )}
+          </>
+        )}
+        {tab === "movimento" && (
+          <>
+            <Block title="Zoom de ênfase">
+              <ZoomPanel clip={clip} busy={busy} picking={picking} handlers={zoomHandlers} />
+            </Block>
+            <Block title="Efeitos">
+              <Effects clip={clip} busy={busy} handlers={handlers} />
+            </Block>
+          </>
+        )}
+      </div>
       <VisualBar clip={clip} busy={busy} handlers={visualHandlers} />
-      <SectionLabel className="mt-1">Editorial</SectionLabel>
-      <Editorial clip={clip} />
-      <div className="border-t border-border" />
-      <SectionLabel className="mt-1">Estilo</SectionLabel>
-      <StylePanel clip={clip} busy={busy} handlers={handlers} />
-      <div className="border-t border-border" />
-      <SectionLabel className="mt-1">Zoom</SectionLabel>
-      <ZoomPanel clip={clip} busy={busy} picking={picking} handlers={zoomHandlers} />
-      <div className="border-t border-border" />
-      <SectionLabel className="mt-1">Texto</SectionLabel>
-      <TextPanel clip={clip} ts={ts} busy={busy} handlers={textHandlers} />
     </aside>
   );
 }

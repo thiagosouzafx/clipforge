@@ -265,6 +265,22 @@ def build_shortform_edit_data(
                 zoom_cuts.append({"start": round(c, 3), "end": round(bounds[i + 1], 3), "hold": True, "auto": True,
                                   **_look(zcfg, sc)})
 
+    # Frases em destaque: trechos de fonte → segundos de saída (o trecho cortado no meio some da frase).
+    phrases: list[dict[str, Any]] = []
+    ranges_all = edl.get("ranges") or []
+    for seg in pres.get("phraseSegments") or []:
+        a, b = float(seg["sourceStart"]), float(seg["sourceEnd"])
+        cur, o0, o1 = 0.0, None, None
+        for r in ranges_all:
+            rs, re_ = float(r["start"]), float(r["end"])
+            lo, hi = max(a, rs), min(b, re_)
+            if hi > lo:
+                o0 = cur + lo - rs if o0 is None else o0
+                o1 = cur + hi - rs
+            cur += re_ - rs
+        if o0 is not None and o1 - o0 >= 0.15:
+            phrases.append({"start": round(o0, 3), "end": round(o1, 3)})
+
     word_accents: list[dict[str, Any]] = []
     behind: list[dict[str, Any]] = []
     for w in words:
@@ -328,6 +344,8 @@ def build_shortform_edit_data(
         "splitVideos": [],
         "behind": behind,
         "wordAccents": word_accents,
+        "phrases": phrases,
+        **({"phraseLook": text_style["phrase"]} if isinstance(text_style.get("phrase"), dict) else {}),
         "cenas": [],
     }
 

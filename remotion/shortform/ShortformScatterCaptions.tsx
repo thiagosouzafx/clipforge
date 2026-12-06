@@ -1,5 +1,5 @@
 import React from "react";
-import { applyLook, type TextLook } from "./textStyle";
+import { applyLook, useBlendPart, type TextLook } from "./textStyle";
 import { Easing, interpolate, useCurrentFrame, useVideoConfig } from "remotion";
 import type { ShortformWord } from "./types";
 
@@ -40,6 +40,7 @@ export const ShortformScatterCaptions: React.FC<{
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const nowMs = (frame / fps) * 1000;
+  const part = useBlendPart();
   const pairs = React.useMemo(() => groupScatter(words), [words]);
 
   return (
@@ -84,7 +85,7 @@ export const ShortformScatterCaptions: React.FC<{
                     lineHeight: 1.08,
                   },
                   look && { ...look, shadow: undefined },
-                  { emph: Boolean(w.emphasized), glowColor: w.emphasized ? accent : "#FFFFFF" },
+                  { emph: Boolean(w.emphasized), glowColor: w.emphasized ? accent : "#FFFFFF", part },
                 )}
               >
                 {w.text}

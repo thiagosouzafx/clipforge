@@ -2,7 +2,7 @@ import React from "react";
 import { Easing, interpolate, useCurrentFrame, useVideoConfig } from "remotion";
 import { measureTextWidth } from "../captions/measure";
 import type { ShortformWord } from "./types";
-import { applyLook, captionBox, type CaptionLook } from "./textStyle";
+import { applyLook, captionBox, useBlendPart, type CaptionLook } from "./textStyle";
 
 interface SimpleLine {
   words: ShortformWord[];
@@ -58,6 +58,7 @@ export const ShortformSimpleCaptions: React.FC<{
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const nowMs = (frame / fps) * 1000;
+  const part = useBlendPart();
 
   const spec =
     variant === "serifada"
@@ -118,7 +119,7 @@ export const ShortformSimpleCaptions: React.FC<{
                   ? `0 4px 18px ${accent}66, 0 3px 14px rgba(0,0,0,0.92)`
                   : "0 3px 16px rgba(0,0,0,0.92)",
               lineHeight: 1.16,
-            }, look, { emph: emphasized, glowColor: emphasized ? accent : "#FFFFFF" })}
+            }, look, { emph: emphasized, glowColor: emphasized ? accent : "#FFFFFF", part })}
           >
             {w.text}
           </span>
