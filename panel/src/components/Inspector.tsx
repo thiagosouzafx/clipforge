@@ -4,6 +4,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { Clip, ClipStyle, Review, StyleOption, TextStyle } from "../api";
 import { CaptionTextPanel, HookTextPanel, PhraseTextPanel, isLocked, type TextHandlers } from "./TextPanel";
 import { HookMotionPanel, PhraseMotionPanel } from "./MotionEditor";
+import { CoverPanel } from "./CoverPanel";
 import { ZoomPanel, type ZoomHandlers } from "./ZoomPanel";
 import { fmtDuration, fmtTime } from "../api";
 import { cn } from "../lib";
@@ -285,30 +286,6 @@ function Effects({ clip, busy, handlers }: { clip: Clip; busy: boolean; handlers
   );
 }
 
-function Cover({ clip, busy, handlers }: { clip: Clip; busy: boolean; handlers: StyleHandlers }) {
-  const locked = isLockedStyle(clip, busy);
-  return (
-    <div>
-      <div className="flex items-center justify-between">
-        <span className="text-fg tabular-nums">
-          {clip.cover_frame != null ? fmtTime(clip.cover_frame / 30) : <span className="text-muted">não definida</span>}
-        </span>
-        <div className="flex gap-1.5">
-          <Button size="sm" disabled={!clip.dressed} onClick={() => handlers.onCoverView(!handlers.coverView)}>
-            {handlers.coverView ? "Voltar ao vídeo" : "Ver capa"}
-          </Button>
-          <Button size="sm" disabled={locked} onClick={handlers.onCover}>
-            Usar este frame
-          </Button>
-        </div>
-      </div>
-      <p className="mt-1.5 text-[12px] text-muted">
-        Frame sem legenda, com o hook diagramado. Rosto e texto ficam dentro da área 3:4 tracejada na prévia.
-      </p>
-    </div>
-  );
-}
-
 export interface VisualHandlers {
   onUndo: () => void;
   onRedo: () => void;
@@ -493,7 +470,8 @@ export function Inspector({
               <Editorial clip={clip} />
             </div>
             <Block title="Capa">
-              <Cover clip={clip} busy={busy} handlers={handlers} />
+              <CoverPanel clip={clip} ts={ts} busy={busy} handlers={textHandlers} coverView={handlers.coverView}
+                onCoverView={handlers.onCoverView} onCoverFrame={handlers.onCover} />
             </Block>
           </>
         )}

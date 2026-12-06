@@ -899,6 +899,10 @@ HOOK_KEYS = TEXT_KEYS | POS_KEYS | LABEL_KEYS | {"startSec", "endSec", "anim", "
 CAPTION_KEYS = TEXT_KEYS | POS_KEYS | {"wordsPerLine"}
 # Frase em destaque: estilo próprio (cor, tamanho relativo à legenda, base e animação).
 PHRASE_KEYS = TEXT_KEYS | {"color", "scale", "y", "anim", "motion", "align", "perLine"}
+# Capa (thumbnail): o mesmo visual do hook, mais o enquadramento da imagem (zoom, posição) e o degradê de leitura.
+# Campo ausente = herda do hook. imgScale/imgX/imgY são do corte (o frame é dele) e não vão para os outros cortes.
+COVER_IMG_KEYS = {"imgScale", "imgX", "imgY"}
+COVER_KEYS = TEXT_KEYS | POS_KEYS | LABEL_KEYS | COVER_IMG_KEYS | {"shade"}
 BLEND_MODES = {"normal", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn", "hard-light",
                "soft-light", "difference", "exclusion", "hue", "saturation", "color", "luminosity"}
 PHRASE_ANIMS = {"palavra", "subir", "pop", "fade", "impacto"}
@@ -985,13 +989,19 @@ def _clean_look(look: dict[str, Any] | None, keys: set[str]) -> dict[str, Any]:
             raise ValueError(f"Alinhamento desconhecido: {v}")
         if k == "perLine":
             v = max(1, min(8, int(v)))
+        if k == "imgScale":
+            v = max(1.0, min(4.0, round(float(v), 3)))
+        if k in {"imgX", "imgY"}:
+            v = max(-100.0, min(100.0, round(float(v), 2)))
+        if k == "shade":
+            v = max(0.0, min(1.0, round(float(v), 3)))
         out[k] = v
     return out
 
 
 def _merge_text_style(cur: dict[str, Any] | None, patch: dict[str, Any]) -> dict[str, Any]:
     ts = {k: dict(v) for k, v in (cur or {}).items() if isinstance(v, dict)}
-    for part, keys in (("hook", HOOK_KEYS), ("captions", CAPTION_KEYS), ("phrase", PHRASE_KEYS)):
+    for part, keys in (("hook", HOOK_KEYS), ("captions", CAPTION_KEYS), ("phrase", PHRASE_KEYS), ("cover", COVER_KEYS)):
         if part not in patch:
             continue
         merged = {**ts.get(part, {}), **(patch[part] or {})}
@@ -1013,7 +1023,12 @@ def _visual_of(clip: dict[str, Any]) -> dict[str, Any]:
     """Todo o visual de um corte: estilo, tipografia/posições (hook, pill, legenda) e o texto do pill.
     Não inclui o texto do hook, as ênfases nem as bordas."""
     pres = clip.get("presentation") or {}
-    return {"style": style_from_presentation(clip), "textStyle": pres.get("textStyle") or {},
+    ts = json.loads(json.dumps(pres.get("textStyle") or {}))
+    if isinstance(ts.get("cover"), dict):
+        ts["cover"] = {k: v for k, v in ts["cover"].items() if k not in COVER_IMG_KEYS}
+        if not ts["cover"]:
+            ts.pop("cover")
+    return {"style": style_from_presentation(clip), "textStyle": ts,
             "label": (pres.get("openingHook") or {}).get("label"),
             "joins": pres.get("joins") or {}, "zoom": zoom_of(clip)}
 
@@ -1041,9 +1056,13 @@ def apply_visual_all(job: Path, cid: str) -> dict[str, Any]:
     for item in visual_scope(job, cid)["change"]:
         c = _clip(read_json(_plan_path(job)), item["id"])
         pres_c = c.get("presentation") or {}
+        ts_c = json.loads(json.dumps(src["textStyle"]))
+        own_img = {k: v for k, v in ((pres_c.get("textStyle") or {}).get("cover") or {}).items() if k in COVER_IMG_KEYS}
+        if own_img:
+            ts_c["cover"] = {**(ts_c.get("cover") or {}), **own_img}
         pres: dict[str, Any] = {"shortformStyle": dict(sf),
                                 "captionPreset": SHORTFORM_TO_CLIPFORGE_CAP.get(sf["captions"], "widescreen-clean"),
-                                "textStyle": json.loads(json.dumps(src["textStyle"])),
+                                "textStyle": ts_c,
                                 "zoom": dict(src["zoom"])}
         if src["joins"]:
             pres["joins"] = dict(src["joins"])

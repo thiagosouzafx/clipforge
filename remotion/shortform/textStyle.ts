@@ -118,6 +118,17 @@ export interface HookLook extends TextLook {
   labelUppercase?: boolean;
 }
 
+/** Capa (thumbnail): campos ausentes herdam do hook. */
+export interface CoverLook extends Omit<HookLook, "startSec" | "endSec" | "anim" | "motion"> {
+  /** Zoom da imagem (1 = quadro do vídeo). */
+  imgScale?: number;
+  /** Deslocamento da imagem, em % do quadro. */
+  imgX?: number;
+  imgY?: number;
+  /** Força do degradê de leitura (0 = sem, 1 = padrão). */
+  shade?: number;
+}
+
 /** Safe area 9:16 (1080×1920): margens laterais e as faixas das interfaces sociais. */
 export const SAFE_AREA = { topPct: 6.5, bottomPct: 18.5, sidePct: 8.3 };
 

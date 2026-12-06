@@ -168,3 +168,15 @@ class TestHideWord(unittest.TestCase):
             back = next(x for x in ce.clip_words(job, cid)["words"] if (x["seg"], x["wi"]) == (w["seg"], w["wi"]))
             self.assertFalse(back["hidden"])
             self.assertEqual(len(read_json(ce.preview_dir(job, cid) / "captions.json")), n_hidden + 1)
+
+
+class TestCoverLook(unittest.TestCase):
+    def test_cover_look_validates_and_image_framing_stays_per_clip(self):
+        ts = ce._merge_text_style({}, {"cover": {"imgScale": 9, "imgX": -12.5, "shade": 0.4, "scale": 1.5,
+                                                 "align": "justify", "font": None, "startSec": 3}})
+        self.assertEqual(ts["cover"], {"imgScale": 4.0, "imgX": -12.5, "shade": 0.4, "scale": 1.5, "align": "justify"})
+        v = ce._visual_of({"presentation": {"textStyle": ts}})
+        self.assertEqual(v["textStyle"]["cover"], {"shade": 0.4, "scale": 1.5, "align": "justify"})
+        ed = build_shortform_edit_data({"id": "c", "title": "t", "presentation": {"textStyle": ts}},
+                                       {"ranges": [{"start": 0.0, "end": 5.0}], "total_duration_s": 5.0}, [], {"elements": {}})
+        self.assertEqual(ed["coverLook"]["imgScale"], 4.0)

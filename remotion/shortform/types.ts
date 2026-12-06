@@ -100,6 +100,8 @@ export interface ShortformEditData {
   /** Frases em destaque (segundos de saída) e o estilo delas (presentation.textStyle.phrase). */
   phrases?: Array<{ start: number; end: number }>;
   phraseLook?: Record<string, unknown>;
+  /** Capa: visual próprio sobre o do hook + enquadramento da imagem (imgScale, imgX, imgY) e degradê (shade). */
+  coverLook?: Record<string, unknown>;
   splitInserts?: Array<{ ref?: string; src?: string; label?: string; start: number; end: number }>;
   splitVideos?: Array<{ ref?: string; src?: string; label?: string; start: number; end: number }>;
 }

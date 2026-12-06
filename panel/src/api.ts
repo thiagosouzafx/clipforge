@@ -112,10 +112,19 @@ export interface HookLook extends TextLook {
   labelUppercase?: boolean;
 }
 
+/** Capa (thumbnail): o que falta herda do hook; imgScale/imgX/imgY enquadram a imagem; shade = degradê. */
+export interface CoverLook extends Omit<HookLook, "startSec" | "endSec" | "anim" | "motion"> {
+  imgScale?: number;
+  imgX?: number;
+  imgY?: number;
+  shade?: number;
+}
+
 export interface TextStyle {
   hook?: HookLook;
   captions?: CaptionLook;
   phrase?: PhraseLook;
+  cover?: CoverLook;
 }
 
 /** Patch de tipografia: null volta o campo ao padrão do estilo. */
@@ -124,6 +133,7 @@ export interface TextStylePatch {
   hook?: LookPatch<HookLook>;
   captions?: LookPatch<CaptionLook>;
   phrase?: LookPatch<PhraseLook>;
+  cover?: LookPatch<CoverLook>;
 }
 
 export interface FontInfo {
@@ -329,7 +339,7 @@ export function fmtDuration(sec: number): string {
 /** Aplica um patch (null remove o campo) sobre o textStyle atual. */
 export function mergeTextStyle(cur: TextStyle, patch: TextStylePatch): TextStyle {
   const out: TextStyle = { ...cur };
-  for (const part of ["hook", "captions", "phrase"] as const) {
+  for (const part of ["hook", "captions", "phrase", "cover"] as const) {
     const p = patch[part];
     if (!p) continue;
     const merged: Record<string, unknown> = { ...(cur[part] ?? {}) };
@@ -348,6 +358,7 @@ export function mergePatch(a: TextStylePatch, b: TextStylePatch): TextStylePatch
     ...(a.hook || b.hook ? { hook: { ...(a.hook ?? {}), ...(b.hook ?? {}) } } : {}),
     ...(a.captions || b.captions ? { captions: { ...(a.captions ?? {}), ...(b.captions ?? {}) } } : {}),
     ...(a.phrase || b.phrase ? { phrase: { ...(a.phrase ?? {}), ...(b.phrase ?? {}) } } : {}),
+    ...(a.cover || b.cover ? { cover: { ...(a.cover ?? {}), ...(b.cover ?? {}) } } : {}),
   };
 }
 
@@ -361,6 +372,7 @@ export function withTextStyle(props: PlayerProps, ts: TextStyle): PlayerProps {
       hook: ts.hook ? { ...(ed.hook ?? {}), look: ts.hook } : ed.hook,
       captionConfig: ts.captions ? { ...(ed.captionConfig ?? {}), look: ts.captions } : ed.captionConfig,
       phraseLook: ts.phrase ?? ed.phraseLook,
+      coverLook: ts.cover ?? ed.coverLook,
     },
   };
 }

@@ -108,9 +108,12 @@ export const Player = forwardRef<
     pickPoint?: { x?: number; y?: number; onPick: (x: number, y: number) => void } | null;
     /** Mostra a capa (coverMode) no frame atual, com a guia da área 3:4. */
     cover?: boolean;
+    /** Capa: arrastar move a imagem, rolar dá zoom (x/y em % do quadro). */
+    coverPan?: { x: number; y: number; scale: number; onChange: (p: { imgX?: number | null; imgY?: number | null; imgScale?: number | null }, commit: boolean) => void } | null;
   }
 >(
-  ({ props, loading, fallbackUrl, guide, pickPoint, cover }, ref) => {
+  ({ props, loading, fallbackUrl, guide, pickPoint, cover, coverPan }, ref) => {
+  const panDrag = useRef<{ x0: number; y0: number; vx: number; vy: number } | null>(null);
   const player = useRef<PlayerRef>(null);
   const [frame, setFrame] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -181,6 +184,35 @@ export const Player = forwardRef<
             <div className="pointer-events-none absolute inset-x-0 z-10 border-y-2 border-dashed border-accent/80" style={{ top: "12.5%", bottom: "12.5%" }}>
               <span className="absolute right-2 top-1 text-[11px] text-accent">área 3:4 (grade do perfil)</span>
             </div>
+          )}
+          {props && cover && coverPan && (
+            <div
+              className="absolute inset-0 z-[5] cursor-move"
+              title="Arraste para mover a imagem da capa; role para zoom"
+              onPointerDown={(e) => {
+                (e.target as HTMLElement).setPointerCapture(e.pointerId);
+                panDrag.current = { x0: e.clientX, y0: e.clientY, vx: coverPan.x, vy: coverPan.y };
+              }}
+              onPointerMove={(e) => {
+                const d = panDrag.current;
+                if (!d) return;
+                const r = (e.currentTarget as HTMLDivElement).getBoundingClientRect();
+                const room = (Math.max(1, coverPan.scale) - 1) * 50;
+                const clamp = (v: number) => Math.max(-room, Math.min(room, Math.round(v * 2) / 2));
+                coverPan.onChange(
+                  { imgX: clamp(d.vx + ((e.clientX - d.x0) / r.width) * 100) || null, imgY: clamp(d.vy + ((e.clientY - d.y0) / r.height) * 100) || null },
+                  false,
+                );
+              }}
+              onPointerUp={() => {
+                if (panDrag.current) coverPan.onChange({}, true);
+                panDrag.current = null;
+              }}
+              onWheel={(e) => {
+                const next = Math.max(1, Math.min(3, Math.round(coverPan.scale * (1 - e.deltaY * 0.0012) * 100) / 100));
+                coverPan.onChange({ imgScale: next <= 1.001 ? null : next }, true);
+              }}
+            />
           )}
           {props && pickPoint && (
             <div

@@ -474,6 +474,16 @@ export function App() {
           fallbackUrl={clip.preview.url}
           guide={picking ? null : guide}
           cover={coverView}
+          coverPan={
+            coverView && clip.dressed && clip.status !== "renderizado"
+              ? {
+                  x: ts.cover?.imgX ?? 0,
+                  y: ts.cover?.imgY ?? 0,
+                  scale: ts.cover?.imgScale ?? 1,
+                  onChange: (p, commit) => textHandlers.onText({ cover: p }, commit),
+                }
+              : null
+          }
           pickPoint={
             picking
               ? {

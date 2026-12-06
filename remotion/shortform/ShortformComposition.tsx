@@ -26,6 +26,7 @@ import {
   useBlendPart,
   useLookFonts,
   type CaptionLook,
+  type CoverLook,
   type HookLook,
   type PhraseLook,
 } from "./textStyle";
@@ -111,6 +112,12 @@ const KaraokeCaptions: React.FC<{
       })}
     </div>
   );
+};
+
+/** Deslocamento da imagem da capa limitado à sobra do zoom (sem faixa preta na borda). */
+export const coverPanClamp = (v: number | undefined, scale: number | undefined) => {
+  const room = (Math.max(1, scale ?? 1) - 1) * 50;
+  return Math.max(-room, Math.min(room, v ?? 0));
 };
 
 type Phrase = { start: number; end: number };
@@ -350,9 +357,11 @@ export const ShortformComposition: React.FC<ShortformProps> = (props) => {
   const hookLook = editData.hook?.look as HookLook | undefined;
   const capAccent = capLook?.emphColor || accent;
   const phraseLook = editData.phraseLook as PhraseLook | undefined;
+  const coverText = editData.coverLook as CoverLook | undefined;
   const phrases = Array.isArray(editData.phrases) ? editData.phrases : [];
   const lookFontsReady = useLookFonts([
     capLook?.font, capLook?.emphFont, hookLook?.font, hookLook?.emphFont, hookLook?.labelFont, phraseLook?.font, phraseLook?.emphFont,
+    coverText?.font, coverText?.emphFont, coverText?.labelFont,
   ]);
   const capStyle = (editData.captionStyle || styleCfg.captions || "karaoke") as string;
   const allWords: ShortformWord[] = Array.isArray(props.captions) ? props.captions : [];
@@ -443,6 +452,18 @@ export const ShortformComposition: React.FC<ShortformProps> = (props) => {
 
   return (
     <AbsoluteFill style={{ backgroundColor: "#06080F", overflow: "hidden", opacity: fontsReady && lookFontsReady ? 1 : 0.99 }}>
+      {/* Capa: zoom e posição da imagem escolhidos no painel (thumbnail). */}
+      <AbsoluteFill
+        style={
+          cover && coverText && (coverText.imgScale || coverText.imgX || coverText.imgY)
+            ? {
+                // A imagem nunca descobre a borda do quadro: o deslocamento máximo é a sobra do zoom.
+                transform: `translate(${coverPanClamp(coverText.imgX, coverText.imgScale)}%, ${coverPanClamp(coverText.imgY, coverText.imgScale)}%) scale(${coverText.imgScale ?? 1})`,
+                transformOrigin: "50% 50%",
+              }
+            : undefined
+        }
+      >
       <AbsoluteFill
         style={{
           transform: zoomTransform,
@@ -458,12 +479,13 @@ export const ShortformComposition: React.FC<ShortformProps> = (props) => {
           </div>
         )}
       </AbsoluteFill>
+      </AbsoluteFill>
 
       {!cover && Array.isArray(editData.behind) && editData.behind.length > 0 && (
         <BehindWordsOverlay entries={editData.behind} accent={accent} />
       )}
 
-      {hasMatte &&
+      {hasMatte && !cover &&
         props.mattingOverlays!.map((ov: any, i: number) =>
           ov.fallback || !ov.matteSrc ? null : (
             <Sequence key={i} from={ov.startFrame} durationInFrames={Math.max(1, ov.endFrame - ov.startFrame)}>
@@ -504,7 +526,7 @@ export const ShortformComposition: React.FC<ShortformProps> = (props) => {
       />
 
       </>)}
-      {cover && <CoverOverlay editData={editData} accent={accent} look={hookLook} fallbackTitle={props.title} />}
+      {cover && <CoverOverlay editData={editData} accent={accent} look={hookLook} coverLook={coverText} fallbackTitle={props.title} />}
 
       {!cover && editData.hook?.text && editData.hook?.enabled !== false && (
         <BlendLayers blend={hookLook?.blend} emphBlend={hookLook?.emphBlend} zIndex={60}>

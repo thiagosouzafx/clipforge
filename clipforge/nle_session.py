@@ -346,6 +346,7 @@ def build_shortform_edit_data(
         "wordAccents": word_accents,
         "phrases": phrases,
         **({"phraseLook": text_style["phrase"]} if isinstance(text_style.get("phrase"), dict) else {}),
+        **({"coverLook": text_style["cover"]} if isinstance(text_style.get("cover"), dict) else {}),
         "cenas": [],
     }
 

@@ -3,7 +3,7 @@ import { AbsoluteFill, Audio, Easing, Img, OffthreadVideo, Sequence, interpolate
 import { measureTextWidth } from "../captions/measure";
 import { DEFAULT_HOOK_MOTION, blockState, normalizeMotion, presetSpec, stateStyle, type MotionSpec } from "./motion";
 import { MotionText } from "./MotionText";
-import { HOOK_DEFAULTS, SAFE_AREA, applyLook, fontFamilyFor, partVisibility, useBlendPart, type HookLook } from "./textStyle";
+import { BlendLayers, HOOK_DEFAULTS, SAFE_AREA, applyLook, fontFamilyFor, partVisibility, useBlendPart, type CoverLook, type HookLook } from "./textStyle";
 
 const FLASH_DURATION = 5;
 
@@ -274,37 +274,45 @@ export const CoverOverlay: React.FC<{
   editData: { hook?: { text?: string; lines?: string[]; label?: string; style?: string; accentLine?: number } };
   accent: string;
   look?: HookLook;
+  /** Visual próprio da capa (o que falta herda do hook). */
+  coverLook?: CoverLook;
   fallbackTitle?: string;
-}> = ({ editData, accent, look, fallbackTitle }) => {
+}> = ({ editData, accent, look, coverLook, fallbackTitle }) => {
   const hook = editData.hook || {};
   const authored = (hook.lines || []).map((l) => String(l).trim()).filter(Boolean);
   const lines = authored.length ? authored : balanceTwoLines(hook.text || fallbackTitle || "", 62, 880).filter(Boolean);
   const longest = Math.max(1, ...lines.map((l) => l.length));
-  const scale = Math.max(0.9, Math.min(1.4, (1.4 * 16) / longest));
-  const coverLook: HookLook = {
-    ...(look || {}),
+  const autoScale = Math.max(0.9, Math.min(1.4, (1.4 * 16) / longest));
+  const { imgScale: _s, imgX: _x, imgY: _y, shade, ...ownText } = coverLook ?? {};
+  const merged: HookLook = { ...(look || {}), ...ownText };
+  const final: HookLook = {
+    ...merged,
     anim: "nenhuma",
     // Capa é um quadro parado: com o motor novo (justificado ou motion salvo), tudo já em repouso.
-    motion: look?.motion || look?.align === "justify" ? presetSpec("seco") : undefined,
+    motion: merged.align === "justify" || look?.motion ? presetSpec("seco") : undefined,
     startSec: 0,
     endSec: 1e6,
-    y: 57,
-    scale,
-    maxWidth: 86,
-    align: look?.align ?? "center",
+    y: ownText.y ?? 57,
+    scale: ownText.scale ?? autoScale,
+    maxWidth: ownText.maxWidth ?? 86,
+    align: merged.align ?? "center",
   };
+  const k = shade ?? 1;
+  // Degradê do lado do texto: texto no alto escurece de cima para baixo.
+  const dir = (final.y ?? 57) < 40 ? "0deg" : "180deg";
   const style = !hook.style || hook.style === "none" ? "outline" : hook.style;
   return (
     <>
       <AbsoluteFill
         style={{
           background:
-            "linear-gradient(180deg, rgba(6,8,15,0) 42%, rgba(6,8,15,0.5) 60%, rgba(6,8,15,0.82) 84%, rgba(6,8,15,0.9) 100%)",
+            `linear-gradient(${dir}, rgba(6,8,15,0) 42%, rgba(6,8,15,${(0.5 * k).toFixed(3)}) 60%, rgba(6,8,15,${(0.82 * k).toFixed(3)}) 84%, rgba(6,8,15,${(0.9 * k).toFixed(3)}) 100%)`,
           pointerEvents: "none",
           zIndex: 30,
         }}
       />
       {lines.length > 0 && (
+        <BlendLayers blend={final.blend} emphBlend={final.emphBlend} zIndex={60}>
         <HookIntro
           text={lines.join(" ")}
           label={hook.label}
@@ -313,8 +321,9 @@ export const CoverOverlay: React.FC<{
           endSec={1e6}
           lines={lines}
           accentLine={hook.accentLine}
-          look={coverLook}
+          look={final}
         />
+        </BlendLayers>
       )}
     </>
   );

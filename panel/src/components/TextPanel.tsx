@@ -24,7 +24,7 @@ const CAPTION_CAPS: Record<string, Caps> = {
   classica: { fonts: ["Inter"], box: true, stroke: true, def: { uppercase: true, shadow: true, stroke: 0, glow: false } },
 };
 
-const HOOK_CAPS: Record<string, Caps> = {
+export const HOOK_CAPS: Record<string, Caps> = {
   outline: { fonts: ["Poppins Black"], box: true, stroke: true, def: { uppercase: true, shadow: true, stroke: 3, glow: false } },
   card: { fonts: ["Poppins Black"], box: false, stroke: false, def: { uppercase: true, shadow: false, stroke: 0, glow: false } },
   realce: { fonts: ["Poppins Black"], box: false, stroke: false, def: { uppercase: true, shadow: false, stroke: 0, glow: false } },
@@ -261,7 +261,7 @@ function BlendSelect({ value, disabled, onChange }: { value?: BlendMode; disable
 }
 
 /** Bloco de tipografia (hook ou legenda): fontes, caixa alta e efeitos, só os que o estilo suporta. */
-function TypoBlock<L extends TextLook>({
+export function TypoBlock<L extends TextLook>({
   title,
   caps,
   look,
@@ -450,9 +450,9 @@ const ALIGN_OPTS = [
   { id: "right" as const, label: <AlignRight className="size-3.5" />, title: "Direita" },
 ];
 /** Hook e frase: também justificado (cada linha ocupa a largura do bloco). */
-const ALIGN_OPTS_J = [...ALIGN_OPTS, { id: "justify" as const, label: <TextAlignJustify className="size-3.5" />, title: "Justificado" }];
+export const ALIGN_OPTS_J = [...ALIGN_OPTS, { id: "justify" as const, label: <TextAlignJustify className="size-3.5" />, title: "Justificado" }];
 
-function PillEditor({
+export function PillEditor({
   clip,
   hook,
   fonts,
@@ -538,7 +538,7 @@ const PHRASE_CAPS: Caps = {
 
 /** Carrega a lista de fontes uma vez por sessão do painel. */
 let fontsCache: Promise<FontInfo[]> | null = null;
-function useFonts(): FontInfo[] {
+export function useFonts(): FontInfo[] {
   const [fonts, setFonts] = useState<FontInfo[]>([]);
   useEffect(() => {
     fontsCache ??= fetch("/api/fonts")

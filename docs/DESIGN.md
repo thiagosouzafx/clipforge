@@ -69,6 +69,9 @@ O inspector é dividido por objeto, uma aba de cada vez (a aba escolhida fica sa
   "Frase em destaque" (alinhamento com justificado, palavras por linha, tamanho, altura, cor, fontes, efeitos e mesclagem).
   Na transcrição, fundo `fg` a 10%. Enquanto a frase está na tela, a legenda normal some (a linha anterior quebra antes
   da frase). "Posição" recolhível como a da legenda (âncora, altura, alinhar, palavras por linha, tamanho; arrastável no player).
+- Capa (aba Corte): frame, "Imagem" (zoom, horizontal, vertical, degradê; com "Ver capa" ligado, arrastar na prévia move
+  e rolar dá zoom, sem nunca descobrir a borda) e "Texto" com os ajustes do hook. Sem ajuste próprio mostra "igual ao hook
+  do vídeo"; com ajuste, "Igual ao hook" volta. Editar qualquer campo liga a prévia da capa.
 - Ocultar palavra (`H`): some da legenda sem cortar o vídeo; na transcrição, `muted` com tachado tracejado.
 - Animação (blocos "Animação da frase" e "Animação do hook"): prévia em loop no topo, desenhada pelo mesmo motor do render
   (`remotion/shortform/motion.ts` + `MotionText.tsx`) no tamanho real do vídeo reduzido; clique reinicia. Abaixo, presets
