@@ -179,7 +179,7 @@ function PresetGrid({
 }
 
 const ELEMENTS: { id: string; name: string }[] = [
-  { id: "tracking", name: "Enquadramento segue o pregador" },
+  { id: "tracking", name: "Enquadramento automático (rosto e quem fala)" },
   { id: "zoomAuto", name: "Aproximação lenta" },
   { id: "flashCut", name: "Flash e whoosh nos cortes (SFX)" },
 ];

@@ -1,0 +1,92 @@
+"""Enquadramento automático, ênfase intercalada nas emendas e correção de palavra no painel."""
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from clipforge import clip_editor as ce
+from clipforge import framing
+from clipforge.nle_session import build_shortform_edit_data
+from clipforge.runtime import read_json, write_json
+from tests import test_review_and_contact_sheets as panel_tests
+
+
+class TestAlternateZoom(unittest.TestCase):
+    def test_alternates_at_every_splice_and_skips_tiny_pieces(self):
+        cuts = [0.0, 3.0, 6.0, 6.4, 9.0, 12.0]
+        edl = {"ranges": [{"start": 0.0, "end": 15.0}], "total_duration_s": 15.0,
+               "jcut_timeline": [{"video_start_in_output": c} for c in cuts]}
+        clip = {"id": "c", "title": "t", "presentation": {
+            "zoom": {"mode": "marked", "alternate": True, "intensity": 12, "effect": "fixo"},
+            "zoomSegments": [{"sourceStart": 13.0, "sourceEnd": 14.0}]}}
+        zc = build_shortform_edit_data(clip, edl, [], {"elements": {}, "captions": "simples"})["zoomCuts"]
+        manual, auto = zc[0], [z for z in zc if z.get("auto")]
+        self.assertEqual((manual["start"], manual["end"]), (13.0, 14.0))  # o Z marcado vem primeiro (prioridade)
+        # 3→6 com ênfase; 6→6,4 é curto demais e segue o enquadramento anterior (não pisca); 6,4→9 normal; 9→12 ênfase.
+        self.assertEqual([(z["start"], z["end"]) for z in auto], [(3.0, 6.4), (9.0, 12.0)])
+        self.assertTrue(all(z["scale"] == 1.12 and z["effect"] == "fixo" for z in auto))
+        clip["presentation"]["zoom"]["mode"] = "off"
+        self.assertEqual(build_shortform_edit_data(clip, edl, [], {"elements": {}})["zoomCuts"], [])
+
+    def test_set_zoom_maps_legacy_cuts_mode(self):
+        clip = {"presentation": {"zoom": {"mode": "cuts"}}}
+        z = ce.zoom_of(clip)
+        self.assertEqual((z["mode"], z["alternate"]), ("marked", True))
+
+
+class TestFramingTrack(unittest.TestCase):
+    def test_track_at_and_remap_jump_with_the_picture(self):
+        pts = [{"ts": 10.0, "cx": 0.2, "cy": 0.3}, {"ts": 11.999, "cx": 0.2, "cy": 0.3},
+               {"ts": 12.0, "cx": 0.8, "cy": 0.4}, {"ts": 20.0, "cx": 0.8, "cy": 0.4}]
+        self.assertAlmostEqual(framing.track_at(pts, 11.5), 0.2)
+        self.assertAlmostEqual(framing.track_at(pts, 15.0), 0.8)  # troca de câmera é seca, sem deslizar
+        with tempfile.TemporaryDirectory() as tmp:
+            job = Path(tmp)
+            pdir = ce.preview_dir(job, "c")
+            pdir.mkdir(parents=True)
+            write_json(pdir / "track-source.json", {"engine": framing.ENGINE, "start": 10, "end": 20, "points": pts})
+            out = ce._remap_track(job, "c", [{"start": 10.0, "end": 11.0}, {"start": 14.0, "end": 16.0}])
+        # Emenda em 1,0 s de saída: antes dela, 0,2; depois, 0,8 (pula junto com a imagem).
+        self.assertEqual(out[0], {"t": 0.0, "cx": 0.2, "cy": 0.3})
+        before = [p for p in out if p["t"] < 1.0]
+        after = [p for p in out if p["t"] >= 1.0]
+        self.assertTrue(all(p["cx"] == 0.2 for p in before) and all(p["cx"] == 0.8 for p in after))
+
+    def test_cluster_uses_head_offset_from_refined_samples(self):
+        refined = {"bx": 0.45, "height": 0.8, "top": 0.1, "head": [0.33, 0.1, 0.45, 0.4]}  # cabeça à esquerda
+        plain = {"bx": 0.47, "height": 0.8, "top": 0.1, "head": None}
+        people = framing._cluster([[refined], [plain], [plain]])
+        self.assertEqual(len(people), 1)
+        self.assertAlmostEqual(people[0].cx, 0.47 - 0.06, places=3)  # corpo puxado pelos braços, corrigido pela cabeça
+
+    def test_small_background_people_do_not_count(self):
+        big = {"bx": 0.3, "height": 0.8, "top": 0.1, "head": None}
+        small = {"bx": 0.8, "height": 0.35, "top": 0.5, "head": None}
+        people = framing._cluster([[big, small]] * 3)
+        self.assertEqual([round(p.cx, 2) for p in people], [0.3])
+
+
+class TestWordFix(unittest.TestCase):
+    def test_fix_word_changes_captions_and_undo_restores(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            job = panel_tests.TestReviewPanelB2._build_fixture_job(None, Path(tmp))  # type: ignore[arg-type]
+            cid = "clip-01"
+            words = ce.clip_words(job, cid)["words"]
+            w = next(x for x in words if x["state"] == "in")
+            snaps = ce.history_record(job, [cid], "palavra")
+            ce.fix_word(job, cid, w["seg"], w["wi"], "  Corrigida  ")
+            ce.history_commit(job, snaps)
+            fixed = next(x for x in ce.clip_words(job, cid)["words"] if (x["seg"], x["wi"]) == (w["seg"], w["wi"]))
+            self.assertEqual((fixed["text"], fixed["fixed"]), ("Corrigida", True))
+            caps = read_json(ce.preview_dir(job, cid) / "captions.json")
+            self.assertIn("Corrigida", str(caps))
+            self.assertNotIn("Corrigida", (job / "transcript.json").read_text(encoding="utf-8"))  # a base não muda
+            ce.history_step(job, cid)
+            back = next(x for x in ce.clip_words(job, cid)["words"] if (x["seg"], x["wi"]) == (w["seg"], w["wi"]))
+            self.assertEqual((back["text"], back["fixed"]), (w["text"], False))
+            with self.assertRaises(ValueError):
+                ce.fix_word(job, cid, w["seg"], w["wi"], "   ")
+
+
+if __name__ == "__main__":
+    unittest.main()

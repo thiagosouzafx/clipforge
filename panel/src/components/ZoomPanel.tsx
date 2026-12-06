@@ -11,9 +11,8 @@ export interface ZoomHandlers {
 }
 
 const MODES: { id: ZoomMode; label: string; title: string }[] = [
-  { id: "off", label: "Desligado", title: "Sem punch-in" },
-  { id: "cuts", label: "Todas as emendas", title: "Punch-in alternado em cada emenda (o comportamento antigo)" },
-  { id: "marked", label: "Só marcados", title: "Só nos trechos marcados como ênfase na linha do tempo (tecla Z)" },
+  { id: "off", label: "Desligado", title: "Sem ênfase no vídeo" },
+  { id: "marked", label: "Ligado", title: "Trechos marcados com Z e, se escolhido, intercalado nas emendas" },
 ];
 
 const EFFECTS: { id: ZoomEffect; label: string; title: string }[] = [
@@ -59,16 +58,34 @@ export function ZoomPanel({
   useEffect(() => setInMs(z.inMs ?? 250), [clip.id, z.inMs]);
   const locked = busy || isOut(clip.status) || clip.status === "renderizado";
   const marked = clip.zoom_segments?.length ?? 0;
+  const mode: ZoomMode = z.mode === "cuts" ? "marked" : z.mode;
+  const alternate = Boolean(z.alternate) || z.mode === "cuts";
   return (
     <div className="space-y-2.5 px-4 pb-5">
-      <Segmented value={z.mode} options={MODES} disabled={locked} onChange={(mode) => handlers.onZoom({ mode })} />
-      {z.mode === "marked" && (
+      <Segmented value={mode} options={MODES} disabled={locked} onChange={(m) => handlers.onZoom({ mode: m })} />
+      <label className="flex cursor-pointer items-start gap-2 text-[12px] text-fg">
+        <input
+          type="checkbox"
+          className="mt-0.5 accent-[#F5A524]"
+          disabled={locked}
+          checked={mode !== "off" && alternate}
+          onChange={(e) => handlers.onZoom({ alternate: e.target.checked })}
+        />
+        <span>
+          Intercalar nas emendas
+          <span className="block text-muted">
+            Depois de cada pausa ou palavra removida, alterna entre ênfase e plano normal: o corte fica disfarçado
+            (combina com o J-cut).
+          </span>
+        </span>
+      </label>
+      {mode === "marked" && (
         <p className="text-[12px] text-muted">
-          {marked ? `${marked} trecho${marked > 1 ? "s" : ""} com ênfase.` : "Nenhum trecho marcado."} Selecione um trecho na
-          linha do tempo e aperte <kbd className="rounded-[3px] border border-border px-1 text-fg">Z</kbd>.
+          {marked ? `${marked} trecho${marked > 1 ? "s" : ""} marcado${marked > 1 ? "s" : ""}.` : "Nenhum trecho marcado."} Selecione
+          palavras ou um trecho na linha do tempo e aperte <kbd className="rounded-[3px] border border-border px-1 text-fg">Z</kbd>.
         </p>
       )}
-      {z.mode !== "off" && (
+      {mode !== "off" && (
         <>
           <Row label="Âncora">
             <Segmented value={z.anchor} options={ANCHORS} disabled={locked} onChange={(anchor) => handlers.onZoom({ anchor })} />

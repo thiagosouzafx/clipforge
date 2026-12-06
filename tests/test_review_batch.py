@@ -251,7 +251,8 @@ class TestJoinsAndZoom(unittest.TestCase):
                "total_duration_s": 12.0}
         style = {"elements": {"zoomCuts": True}, "captions": "simples"}
         clip = {"id": "c", "title": "t", "presentation": {}}
-        self.assertEqual(len(build_shortform_edit_data(clip, edl, [], style)["zoomCuts"]), 2)  # legado: todas as emendas
+        zc = build_shortform_edit_data(clip, edl, [], style)["zoomCuts"]  # legado "todas as emendas" = intercalar
+        self.assertEqual([(z["start"], z["end"]) for z in zc], [(4.0, 8.0)])
         clip["presentation"] = {"zoom": {"mode": "marked", "anchor": "face", "intensity": 15, "curve": "seco"},
                                 "zoomSegments": [{"sourceStart": 15.0, "sourceEnd": 19.0}]}
         zc = build_shortform_edit_data(clip, edl, [], style)["zoomCuts"]

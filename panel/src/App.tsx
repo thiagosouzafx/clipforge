@@ -369,6 +369,7 @@ export function App() {
     else if (a.kind === "zoomsegs")
       edit("zoomseg", { spans: a.spans, on: a.on }, a.on ? `Zoom de ênfase em ${a.spans.length} trecho${a.spans.length > 1 ? "s" : ""}.` : "Zoom de ênfase retirado.");
     else if (a.kind === "gap") edit("gap", a, "Pausa ajustada à mão.");
+    else if (a.kind === "word") edit("word", { seg: a.seg, wi: a.wi, text: a.text }, `Palavra corrigida: "${a.text}".`);
     else if (a.kind === "zoomseg") edit("zoomseg", a, "Ênfase do trecho atualizada.");
     else if (a.kind === "joins")
       edit("joins", a, a.mode === "none" ? "Emendas secas." : `${a.mode === "j" ? "J-cut" : "L-cut"} de ${a.ms} ms nas emendas.`);

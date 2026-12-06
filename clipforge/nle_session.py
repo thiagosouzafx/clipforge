@@ -130,6 +130,31 @@ def gen_thumbs(video_path: Path, out_dir: Path, every: float = 2.0, height: int 
     return manifest
 
 
+def load_transcript(job: Path, cid: str | None = None) -> dict[str, Any]:
+    """transcript.json com as correções de palavra feitas no painel para o corte (meta "word_fixes").
+
+    A correção fica no corte (entra no desfazer e não mexe no transcript.json, que é a base do job)."""
+    f = job / "transcript.json"
+    tr = read_json(f) if f.is_file() else {"segments": []}
+    if not cid:
+        return tr
+    meta_file = work(job, "preview") / cid / "edit-meta.json"
+    fixes = (read_json(meta_file).get("word_fixes") or {}) if meta_file.is_file() else {}
+    if not fixes:
+        return tr
+    for seg in tr.get("segments", []):
+        words = seg.get("words") or []
+        hit = False
+        for wi, w in enumerate(words):
+            text = fixes.get(f"{seg.get('id', -1)}:{wi}")
+            if text is not None:
+                w["word"] = text
+                hit = True
+        if hit:
+            seg["text"] = " ".join(str(w["word"]).strip() for w in words)
+    return tr
+
+
 def style_from_presentation(clip: dict[str, Any]) -> dict[str, Any]:
     """Deriva configuração da aba Estilo do ClipForge Studio a partir da presentation."""
     pres = clip.get("presentation") or {}
@@ -196,19 +221,9 @@ def build_shortform_edit_data(
             out["y"] = float(item.get("y", zcfg.get("y", 40)))
         return out
 
-    if zmode == "cuts" and len(jt) > 1:
-        for i, row in enumerate(jt):
-            if i == 0:
-                continue
-            start_s = float(row.get("video_start_in_output", 0.0))
-            next_s = float(jt[i + 1]["video_start_in_output"]) if i + 1 < len(jt) else total_dur
-            if next_s - start_s >= 1.2:
-                if inten is None:
-                    sc = 1.12 if i % 2 == 1 else 1.07
-                else:
-                    sc = 1 + float(inten) / 100 * (1.0 if i % 2 == 1 else 0.6)
-                zoom_cuts.append({"start": round(start_s, 3), "end": round(min(next_s, start_s + 2.4), 3), **_look(zcfg, sc)})
-    elif zmode == "marked":
+    # "cuts" (antigo "todas as emendas") = trechos marcados + intercalar nas emendas.
+    alternate = zmode != "off" and (bool(zcfg.get("alternate")) or zmode == "cuts")
+    if zmode != "off":
         ranges = edl.get("ranges") or []
         for seg in pres.get("zoomSegments") or []:
             a, b = float(seg["sourceStart"]), float(seg["sourceEnd"])
@@ -223,6 +238,23 @@ def build_shortform_edit_data(
             if o0 is not None and o1 - o0 >= 0.3:
                 sc = 1 + float(seg.get("intensity", inten if inten is not None else 10)) / 100
                 zoom_cuts.append({"start": round(o0, 3), "end": round(o1, 3), "hold": True, **_look(seg, sc)})
+    if alternate and len(jt) > 1:
+        # Intercala a cada emenda (pausa ou palavra removida): um trecho com ênfase, o seguinte normal, e assim por
+        # diante. A mudança de enquadramento disfarça o pulo da emenda. Trecho curto demais não alterna (não pisca).
+        # Os trechos marcados com Z vêm antes na lista e têm prioridade.
+        sc = 1 + float(inten if inten is not None else 10) / 100
+        cuts = [float(row.get("video_start_in_output", 0.0)) for row in jt[1:]]
+        bounds = cuts + [total_dur]
+        on = False
+        for i, c in enumerate(cuts):
+            if bounds[i + 1] - c < 0.6:
+                if on and zoom_cuts and zoom_cuts[-1].get("auto"):
+                    zoom_cuts[-1]["end"] = round(bounds[i + 1], 3)
+                continue
+            on = not on
+            if on:
+                zoom_cuts.append({"start": round(c, 3), "end": round(bounds[i + 1], 3), "hold": True, "auto": True,
+                                  **_look(zcfg, sc)})
 
     word_accents: list[dict[str, Any]] = []
     behind: list[dict[str, Any]] = []
@@ -333,7 +365,7 @@ def prepare_nle_session(
     if clip is None:
         raise ValueError(f"Corte '{clip_id}' não encontrado.")
 
-    transcript = read_json(job / "transcript.json") if (job / "transcript.json").is_file() else {"segments": []}
+    transcript = load_transcript(job, clip_id)
     src_rel = (plan.get("source") or {}).get("path", "")
     src_path = Path(src_rel)
     if not src_path.is_absolute():
@@ -508,7 +540,7 @@ def apply_style_to_plan(
 
     preview_dir = work(job, "preview") / clip_id
     edl_path = preview_dir / "edl.json"
-    transcript = read_json(job / "transcript.json") if (job / "transcript.json").is_file() else {"segments": []}
+    transcript = load_transcript(job, clip_id)
     edl_data = json.loads(edl_path.read_text(encoding="utf-8-sig")) if edl_path.is_file() else {"ranges": _resolve_clip_ranges(clip)}
     words = extract_output_words_from_clip(transcript, edl_data, emphasis_words=pres.get("emphasisWords") or [])
     prev_edit_file = preview_dir / "edit-data.json"
@@ -858,7 +890,7 @@ def add_visual_asset_to_clip(
     if edit_file.is_file():
         edit_data = json.loads(edit_file.read_text(encoding="utf-8-sig"))
     else:
-        transcript = read_json(job / "transcript.json") if (job / "transcript.json").is_file() else {"segments": []}
+        transcript = load_transcript(job, clip_id)
         ws_words = extract_output_words_from_clip(transcript, edl_data, emphasis_words=(clip.get("presentation") or {}).get("emphasisWords") or [])
         edit_data = build_shortform_edit_data(clip, edl_data, ws_words, style_from_presentation(clip), fps=fps)
 
@@ -1025,7 +1057,7 @@ def build_shortform_props(
         in_pt, out_pt = in_sec, out_sec
         h_start = float(p_info.get("headroom_start", max(0.0, in_sec - 15.0)))
 
-    transcript = read_json(job / "transcript.json") if (job / "transcript.json").is_file() else {"segments": []}
+    transcript = load_transcript(job, cid)
     caps_file = preview_dir / "captions.json"
     cues_file = preview_dir / "caption-cues.json"
     edit_file = preview_dir / "edit-data.json"
@@ -1075,6 +1107,9 @@ def build_shortform_props(
 
     track_file = preview_dir / "track.json"
     track = json.loads(track_file.read_text(encoding="utf-8-sig")) if track_file.is_file() else []
+    if edl_data.get("ranges"):
+        from .clip_editor import ensure_framing
+        ensure_framing(job, cid)  # corte vestido antes do enquadramento automático atual: calcula agora
     if (preview_dir / "track-source.json").is_file() and edl_data.get("ranges"):
         # Mesmo tracking da prévia do painel (dress), remapeado pela imagem (J/L-cut).
         from .clip_editor import _remap_track

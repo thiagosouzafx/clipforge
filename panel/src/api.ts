@@ -120,6 +120,8 @@ export interface Word {
   state: "in" | "cut" | "out";
   t: number | null;
   emph: boolean;
+  /** Texto corrigido à mão no painel. */
+  fixed?: boolean;
   /** Por que está fora do corte (só em state "cut"). */
   cut?: "silence" | "manual";
 }
@@ -149,6 +151,8 @@ export interface ZoomCfg {
   /** Duração da entrada animada (ms). */
   inMs?: number;
   easing?: ZoomEasing;
+  /** Alterna ênfase e plano normal a cada emenda (pausa ou palavra removida). */
+  alternate?: boolean;
 }
 export type ZoomEffect = "pulso" | "fixo" | "entrada" | "empurrao" | "impacto";
 export type ZoomEasing = "suave" | "linear" | "forte" | "elastico";

@@ -16,7 +16,8 @@ export type TranscriptAction =
   | { kind: "gap"; start: number; end: number; new_start: number; new_end: number }
   | { kind: "zoomseg"; start: number; end: number }
   | { kind: "zoomsegs"; spans: { start: number; end: number }[]; on: boolean }
-  | { kind: "joins"; mode: "none" | "j" | "l"; ms: number };
+  | { kind: "joins"; mode: "none" | "j" | "l"; ms: number }
+  | { kind: "word"; seg: number; wi: number; text: string };
 
 interface Props {
   words: ClipWords | null;
@@ -36,12 +37,29 @@ export function Transcript({ words, currentSec, busy, onSeek, onAction, hover, o
   // Seleção: conjunto de índices de palavras (Shift estende do último clique; Ctrl/Cmd soma ou tira palavras soltas).
   const [sel, setSel] = useState<Set<number>>(new Set());
   const [anchor, setAnchor] = useState<number | null>(null);
+  // Correção manual da palavra: duplo clique (ou F2 / botão Corrigir) abre a palavra para edição no lugar.
+  const [editing, setEditing] = useState<number | null>(null);
+  const [draft, setDraft] = useState("");
   const list = words?.words ?? [];
 
   useEffect(() => {
     setSel(new Set());
     setAnchor(null);
+    setEditing(null);
   }, [words?.clip_id]);
+
+  const startEdit = (i: number) => {
+    if (busy || !list[i]) return;
+    setEditing(i);
+    setDraft(list[i].text);
+  };
+  const commitEdit = () => {
+    if (editing === null) return;
+    const w = list[editing];
+    const text = draft.trim();
+    setEditing(null);
+    if (w && text && text !== w.text) onAction({ kind: "word", seg: w.seg, wi: w.wi, text });
+  };
 
   // Chip de silêncio removido antes da primeira palavra que vem depois dele.
   const chipsBefore = useMemo(() => {
@@ -121,6 +139,7 @@ export function Transcript({ words, currentSec, busy, onSeek, onAction, hover, o
         : k === "o" ? actions.end
         : k === "e" ? actions.emph
         : k === "z" ? actions.zoom
+        : k === "f2" && order.length === 1 ? () => startEdit(order[0])
         : k === "delete" || k === "backspace" ? actions.toggle
         : k === "escape" ? clear
         : null;
@@ -140,7 +159,7 @@ export function Transcript({ words, currentSec, busy, onSeek, onAction, hover, o
 
   return (
     <div className="flex min-h-0 flex-col">
-      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border px-4">
+      <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border px-4 py-1.5">
         {selected.length ? (
           <>
             <span className="mr-1 text-[12px] text-muted tabular-nums">
@@ -169,13 +188,21 @@ export function Transcript({ words, currentSec, busy, onSeek, onAction, hover, o
             >
               {allZoom ? "Tirar zoom" : "Zoom"} <Kbd>Z</Kbd>
             </Button>
+            <Button
+              size="sm"
+              disabled={busy || selected.length !== 1}
+              onClick={() => startEdit(order[0])}
+              title="Corrigir o texto da palavra (legenda). Também com duplo clique na palavra."
+            >
+              Corrigir <Kbd>F2</Kbd>
+            </Button>
             <Button size="sm" disabled={busy || selected.every((w) => w.state === "out")} onClick={actions.toggle}>
               {allCut ? "Restaurar" : "Remover"} <Kbd>Del</Kbd>
             </Button>
           </>
         ) : (
           <span className="text-[12px] text-muted">
-            Clique numa palavra para tocar dali; Shift+clique seleciona um trecho; Ctrl+clique soma palavras soltas.
+            Clique numa palavra para tocar dali; Shift+clique seleciona um trecho; Ctrl+clique soma palavras soltas; duplo clique corrige o texto.
           </span>
         )}
         <span className="ml-auto flex items-center gap-3 text-[11px] text-muted">
@@ -215,8 +242,27 @@ export function Transcript({ words, currentSec, busy, onSeek, onAction, hover, o
                   {fmtS(g.dur)}
                 </button>
               ))}
+              {editing === i ? (
+                <input
+                  autoFocus
+                  value={draft}
+                  maxLength={40}
+                  onChange={(e) => setDraft(e.target.value)}
+                  onFocus={(e) => e.currentTarget.select()}
+                  onBlur={commitEdit}
+                  onKeyDown={(e) => {
+                    e.stopPropagation();
+                    if (e.key === "Enter") commitEdit();
+                    else if (e.key === "Escape") setEditing(null);
+                  }}
+                  style={{ width: `${Math.max(3, draft.length + 1)}ch` }}
+                  className="rounded-[4px] border border-accent bg-bg px-[3px] text-[14px] text-fg outline-none"
+                  aria-label="Corrigir palavra"
+                />
+              ) : (
               <button
                 onClick={(e) => pick(i, w, e)}
+                onDoubleClick={() => startEdit(i)}
                 onMouseDown={(e) => e.shiftKey && e.preventDefault()}
                 onMouseEnter={() => onHover({ start: w.start, end: w.end })}
                 onMouseLeave={() => onHover(null)}
@@ -227,6 +273,7 @@ export function Transcript({ words, currentSec, busy, onSeek, onAction, hover, o
                   w.state === "cut" && !manual && "bg-silence/10 text-silence line-through decoration-silence/70 hover:bg-silence/20",
                   w.state === "out" && "text-muted/50 hover:text-muted",
                   w.emph && w.state === "in" && "font-semibold underline decoration-fg/60 underline-offset-4",
+                  w.fixed && !w.emph && "underline decoration-dotted decoration-accent/70 underline-offset-4",
                   w.state === "in" &&
                     inZoom(w) &&
                     "shadow-[inset_0_-2px_0_rgba(245,165,36,0.7)]",
@@ -234,10 +281,11 @@ export function Transcript({ words, currentSec, busy, onSeek, onAction, hover, o
                   hovered && !isSel && "bg-accent/10",
                   isSel && "bg-accent/20 ring-1 ring-accent",
                 )}
-                title={`${fmtTime(w.start)}${manual ? " · removido à mão (Del restaura)" : w.state === "cut" ? " · caiu num silêncio removido (Del restaura)" : ""}`}
+                title={`${fmtTime(w.start)}${w.fixed ? " · corrigida à mão" : ""} · duplo clique corrige o texto${manual ? " · removido à mão (Del restaura)" : w.state === "cut" ? " · caiu num silêncio removido (Del restaura)" : ""}`}
               >
                 {w.text}
-              </button>{" "}
+              </button>
+              )}{" "}
             </Fragment>
           );
         })}

@@ -135,9 +135,10 @@ def load_edl(job: Path, clip: dict[str, Any]) -> dict[str, Any]:
     return {"fps": FPS, "ranges": _resolve_clip_ranges(clip)}
 
 
-def _transcript(job: Path) -> dict[str, Any]:
-    f = job / "transcript.json"
-    return read_json(f) if f.is_file() else {"segments": []}
+def _transcript(job: Path, cid: str | None = None) -> dict[str, Any]:
+    from .nle_session import load_transcript
+
+    return load_transcript(job, cid)
 
 
 # --------------------------------------------------------------------------- ranges
@@ -320,7 +321,7 @@ def rebuild_derived(job: Path, plan: dict[str, Any], clip: dict[str, Any], edl: 
     pdir.mkdir(parents=True, exist_ok=True)
     pres = clip.get("presentation") or {}
     emphasis = pres.get("emphasisWords") or []
-    transcript = _transcript(job)
+    transcript = _transcript(job, clip["id"])
     export_shortform_caption_data(transcript, edl, pdir, emphasis_words=emphasis)
     words = extract_output_words_from_clip(transcript, edl, emphasis_words=emphasis)
     style = style_from_presentation(clip)
@@ -583,21 +584,45 @@ def ensure_proxy(
 
 
 def ensure_source_track(job: Path, cid: str, entry: dict[str, Any], start: float, end: float) -> None:
-    """Tracking do enquadramento no proxy, em tempo de fonte (remapeado para a saída nas props)."""
+    """Enquadramento automático (rosto, trocas de câmera, quem fala no plano aberto) em tempo de fonte.
+
+    Roda no proxy; o resultado fica em track-source.json e é remapeado para a saída (J/L-cut incluso) nas props."""
+    from . import framing
+
     out = preview_dir(job, cid) / "track-source.json"
     if out.is_file():
         data = read_json(out)
-        if data.get("start", 1e9) <= start and data.get("end", -1) >= end:
+        if data.get("engine") == framing.ENGINE and data.get("start", 1e9) <= start and data.get("end", -1) >= end:
             return
-    from .track_points import generate_track_json
-
     proxy = work(job, "proxies") / entry["proxy_filename"]
     h0 = float(entry["headroom_start"])
-    tmp = preview_dir(job, cid) / "_track-proxy.json"
-    pts = generate_track_json(proxy, tmp, start_sec=max(0.0, start - h0 - 1), end_sec=end - h0 + 1, width=960, height=540)
-    tmp.unlink(missing_ok=True)
-    write_json(out, {"start": start - 1, "end": end + 1,
-                     "points": [{"ts": round(h0 + float(p["t"]), 3), "cx": p["cx"], "cy": p.get("cy", 0.5)} for p in pts]})
+    a, b = max(start - 1.0, h0), min(end + 1.0, float(entry["headroom_end"]))
+    speech = [(float(w.get("source_start", w["start"])) - h0, float(w.get("source_end", w["end"])) - h0)
+              for seg in _transcript(job).get("segments", []) for w in seg.get("words") or []
+              if float(w["end"]) >= a and float(w["start"]) <= b]
+    res = framing.analyze(proxy, a - h0, b - h0, speech)
+    write_json(out, {"engine": framing.ENGINE, "start": a, "end": b,
+                     "shots": [{**sh, "start": round(h0 + sh["start"], 3), "end": round(h0 + sh["end"], 3)} for sh in res["shots"]],
+                     "points": [{"ts": round(h0 + p["t"], 3), "cx": p["cx"], "cy": p["cy"]} for p in res["points"]]})
+
+
+def ensure_framing(job: Path, cid: str) -> None:
+    """Garante o enquadramento automático atual para o corte (cortes vestidos antes da versão nova também)."""
+    plan = read_json(_plan_path(job))
+    clip = _clip(plan, cid)
+    if not (style_from_presentation(clip).get("elements") or {}).get("tracking"):
+        return
+    pres = clip.get("presentation") or {}
+    if {"staticCameraX", "scenes"} & pres.keys():
+        return  # enquadramento manual explícito manda
+    ranges = load_edl(job, clip)["ranges"]
+    entry = {m["clip_id"]: m for m in load_proxy_manifest(job)}.get(cid)
+    if not entry or not (work(job, "proxies") / entry["proxy_filename"]).is_file():
+        return
+    try:
+        ensure_source_track(job, cid, entry, min(float(r["start"]) for r in ranges), max(float(r["end"]) for r in ranges))
+    except Exception as err:  # sem enquadramento a câmera fica no centro; não derruba prévia nem render
+        print(f"[{cid}] enquadramento automático indisponível: {err}", file=sys.stderr)
 
 
 def dress_clip(job: Path, cid: str, preset: dict[str, Any], *, workspace: Path) -> dict[str, Any]:
@@ -645,11 +670,11 @@ def dress_clip(job: Path, cid: str, preset: dict[str, Any], *, workspace: Path) 
         min_keep=min_keep,
         stats=stats,
     )
-    if (sf.get("elements") or {}).get("tracking"):
+    if (sf.get("elements") or {}).get("tracking") and not ({"staticCameraX", "scenes"} & pres.keys()):
         try:
             ensure_source_track(job, cid, entry, ranges[0]["start"], ranges[-1]["end"])
-        except Exception as err:  # tracking é opcional: sem ele a câmera fica no centro
-            print(f"[{cid}] tracking indisponível: {err}", file=sys.stderr)
+        except Exception as err:  # enquadramento é opcional: sem ele a câmera fica no centro
+            print(f"[{cid}] enquadramento automático indisponível: {err}", file=sys.stderr)
     save_clip(
         job,
         cid,
@@ -1020,7 +1045,7 @@ def repair_eaten_words(job: Path, *, dry_run: bool = False) -> dict[str, Any]:
         if not bad:
             continue
         text = []
-        for seg in _transcript(job).get("segments", []):
+        for seg in _transcript(job, cid).get("segments", []):
             for w in seg.get("words") or []:
                 ws = float(w.get("source_start", w["start"]))
                 if any(abs(ws - b[0]) < 1e-6 for b in bad):
@@ -1085,7 +1110,8 @@ def set_style(job: Path, cid: str, style: dict[str, Any]) -> dict[str, Any]:
     return save_clip(job, cid, presentation=pres)
 
 
-ZOOM_DEFAULT = {"anchor": "face", "intensity": 10, "curve": "suave", "effect": "pulso", "inMs": 250, "easing": "suave"}
+ZOOM_DEFAULT = {"anchor": "face", "intensity": 10, "curve": "suave", "effect": "pulso", "inMs": 250, "easing": "suave",
+                "alternate": False}
 ZOOM_EFFECTS = ("pulso", "fixo", "entrada", "empurrao", "impacto")
 ZOOM_EASINGS = ("suave", "linear", "forte", "elastico")
 # Campos que um trecho marcado pode sobrescrever do zoom global.
@@ -1098,6 +1124,8 @@ def zoom_of(clip: dict[str, Any]) -> dict[str, Any]:
     z = dict(pres.get("zoom") or {})
     if "mode" not in z:
         z["mode"] = "cuts" if style_from_presentation(clip)["elements"].get("zoomCuts", True) else "off"
+    if z["mode"] == "cuts":  # antigo "todas as emendas" = trechos marcados + intercalar nas emendas
+        z["mode"], z["alternate"] = "marked", True
     if "effect" not in z and z.get("curve") == "seco":
         z["effect"] = "fixo"  # curva "seco" antiga = zoom fixo, sem animação
     return {**ZOOM_DEFAULT, **z}
@@ -1125,6 +1153,12 @@ def set_zoom(job: Path, cid: str, patch: dict[str, Any]) -> dict[str, Any]:
         z["easing"] = patch["easing"]
     if patch.get("inMs") is not None:
         z["inMs"] = int(max(40, min(2000, float(patch["inMs"]))))
+    if patch.get("alternate") is not None:
+        z["alternate"] = bool(patch["alternate"])
+        if z["alternate"] and z["mode"] == "off":
+            z["mode"] = "marked"  # intercalar é ênfase: liga junto com os trechos marcados
+    if z["mode"] == "cuts":  # antigo "todas as emendas" = marcados + intercalar
+        z["mode"], z["alternate"] = "marked", True
     for k in ("x", "y", "intensity"):
         if patch.get(k) is not None:
             z[k] = round(float(patch[k]), 1)
@@ -1224,22 +1258,28 @@ def trim_gap(job: Path, cid: str, start: float, end: float, new_start: float, ne
 # --------------------------------------------------------------------------- player props
 
 def _remap_track(job: Path, cid: str, ranges: list[dict[str, Any]], joins: dict[str, Any] | None = None) -> list[dict[str, Any]]:
-    """Tracking (tempo de fonte) → tempo do corte, seguindo a IMAGEM (que o J/L-cut desloca)."""
+    """Enquadramento (tempo de fonte) → tempo do corte, seguindo a IMAGEM (que o J/L-cut desloca).
+
+    Cada trecho mantido ganha pontos nas bordas: numa emenda o enquadramento salta junto com a imagem, sem
+    deslizar de um trecho para o outro."""
+    from .framing import track_at
+
     f = preview_dir(job, cid) / "track-source.json"
     if not f.is_file():
         return []
-    out = []
-    vr = joins_mod.video_ranges(ranges, joins)
-    starts, cur = [], 0.0
-    for a, b in vr:
-        starts.append(cur)
+    pts = read_json(f).get("points", [])
+    if not pts:
+        return []
+    out: list[dict[str, Any]] = []
+    cur = 0.0
+    for a, b in joins_mod.video_ranges(ranges, joins):
+        inner = [p for p in pts if a < float(p["ts"]) < b]
+        rows = [(a, track_at(pts, a), track_at(pts, a, "cy"))]
+        rows += [(float(p["ts"]), float(p["cx"]), float(p.get("cy", 0.4))) for p in inner]
+        rows.append((b - 0.001, track_at(pts, b - 0.001), track_at(pts, b - 0.001, "cy")))
+        for ts, cx, cy in rows:
+            out.append({"t": round(cur + ts - a, 3), "cx": round(cx, 4), "cy": round(cy, 4)})
         cur += b - a
-    for p in read_json(f).get("points", []):
-        ts = float(p["ts"])
-        for (a, b), t0 in zip(vr, starts):
-            if a <= ts <= b:
-                out.append({"t": round(t0 + ts - a, 3), "cx": p["cx"], "cy": p.get("cy", 0.5)})
-                break
     return out
 
 
@@ -1252,6 +1292,8 @@ def player_props(job: Path, cid: str) -> dict[str, Any]:
     edl = load_edl(job, clip)
     ranges = edl["ranges"]
     entry = {m["clip_id"]: m for m in load_proxy_manifest(job)}.get(cid)
+    if entry and (work(job, "proxies") / entry["proxy_filename"]).is_file():
+        ensure_framing(job, cid)
     if not entry or not (work(job, "proxies") / entry["proxy_filename"]).is_file():
         # Proxy é descartável (limpeza de _trabalho/): refaz só ele, a edição fica no edl/meta.
         entry = ensure_proxy(job, plan, clip, start=min(float(r["start"]) for r in ranges),
@@ -1292,6 +1334,32 @@ def player_props(job: Path, cid: str) -> dict[str, Any]:
     }
 
 
+def fix_word(job: Path, cid: str, seg: int, wi: int, text: str) -> dict[str, Any]:
+    """Corrige o texto de uma palavra da transcrição neste corte (legenda e painel); o tempo da palavra não muda.
+
+    Fica em edit-meta.json ("word_fixes"), então entra no desfazer; o transcript.json do job não é tocado."""
+    text = " ".join(str(text).split())
+    if not text:
+        raise ValueError("A palavra não pode ficar vazia (para tirar a palavra do vídeo, use Del).")
+    if len(text) > 40:
+        raise ValueError("Correção longa demais para uma palavra (até 40 caracteres).")
+    base = _transcript(job)
+    segm = next((sg for sg in base.get("segments", []) if int(sg.get("id", -1)) == int(seg)), None)
+    if segm is None or not 0 <= int(wi) < len(segm.get("words") or []):
+        raise ValueError("Palavra não encontrada na transcrição.")
+    original = str(segm["words"][int(wi)]["word"]).strip()
+    meta = load_meta(job, cid)
+    fixes = dict(meta.get("word_fixes") or {})
+    key = f"{int(seg)}:{int(wi)}"
+    if text == original:
+        fixes.pop(key, None)  # voltou ao texto original: some a correção
+    else:
+        fixes[key] = text
+    meta["word_fixes"] = fixes
+    save_meta(job, cid, meta)  # antes do save_clip: as legendas são refeitas lendo a correção
+    return save_clip(job, cid)
+
+
 def clip_words(job: Path, cid: str, context: float = 8.0) -> dict[str, Any]:
     """Palavras do trecho e do entorno, marcadas como dentro, removidas (silêncio/manual) ou fora das bordas."""
     plan = read_json(_plan_path(job))
@@ -1301,8 +1369,9 @@ def clip_words(job: Path, cid: str, context: float = 8.0) -> dict[str, Any]:
     tl = timeline(ranges)
     s, e = float(ranges[0]["start"]), float(ranges[-1]["end"])
     emph = {(int(x.get("segmentId", -1)), int(x.get("wordIndex", -1))) for x in (clip.get("presentation") or {}).get("emphasisWords") or []}
+    fixes = load_meta(job, cid).get("word_fixes") or {}
     words = []
-    for seg in _transcript(job).get("segments", []):
+    for seg in _transcript(job, cid).get("segments", []):
         for wi, w in enumerate(seg.get("words") or []):
             ws = float(w.get("source_start", w["start"]))
             we = float(w.get("source_end", w["end"]))
@@ -1322,7 +1391,8 @@ def clip_words(job: Path, cid: str, context: float = 8.0) -> dict[str, Any]:
                 out_t = None
             state = "in" if out_t is not None else ("cut" if s <= mid <= e else "out")
             words.append({"seg": int(seg.get("id", -1)), "wi": wi, "text": w["word"].strip(), "start": round(ws, 3),
-                          "end": round(we, 3), "state": state, "t": out_t, "emph": (int(seg.get("id", -1)), wi) in emph})
+                          "end": round(we, 3), "state": state, "t": out_t, "emph": (int(seg.get("id", -1)), wi) in emph,
+                          "fixed": f"{int(seg.get('id', -1))}:{wi}" in fixes})
     meta = load_meta(job, cid)
     silences, min_pause = silence_settings(meta, load_preset(job))
     manual = meta.get("manual_cuts") or []

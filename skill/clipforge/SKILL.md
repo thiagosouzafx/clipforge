@@ -84,6 +84,8 @@ Para cada item de `subagents`:
 - Publicar ou enviar vídeo para fora da máquina.
 - Pular o B ou o C, ou usar o mesmo subagente para A, B e C.
 - Mudar código do ClipForge para "fazer passar". Se algo quebrou, veja "Problemas" e conte ao usuário.
+- Configurar enquadramento à mão (`scenes`, `staticCameraX`) sem o usuário pedir: o recorte 9:16 no rosto, as trocas de
+  câmera e o foco em quem fala no plano aberto são automáticos (ver `references/painel.md`).
 
 ## Problemas
 

@@ -1076,6 +1076,9 @@
                     "forte",
                     "elastico"
                   ]
+                },
+                "alternate": {
+                  "type": "boolean"
                 }
               }
             },

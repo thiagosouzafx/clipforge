@@ -19,6 +19,8 @@ Abre com `CF panel --job-dir <job>` (segundo plano; imprime o link, normalmente 
 | J-cut / L-cut nas emendas | Controle "Duração do J/L-cut" (som entra antes ou sai depois da imagem). |
 | Ênfase na legenda em várias palavras | Na transcrição: Shift+clique seleciona um trecho, Ctrl+clique soma palavras soltas; tecla **E** (ou botão Ênfase) aplica em todas. |
 | Ênfase com zoom (punch-in) | Selecionar palavras na transcrição (ou o trecho na timeline) e tecla **Z**; cada bloco selecionado vira um zoom. Clique no vídeo define a âncora. |
+| Ênfase intercalada nas emendas | Inspector → Zoom → **Intercalar nas emendas**: depois de cada pausa ou palavra removida, alterna ênfase e plano normal (disfarça o corte, combina com o J-cut). Os trechos marcados com Z continuam valendo. |
+| Corrigir uma palavra da transcrição | Duplo clique na palavra (ou selecionar e **F2** / botão **Corrigir**), digitar e Enter; Esc cancela. Muda só o texto da legenda daquele corte (o tempo da palavra fica); entra no desfazer. |
 | Efeito do zoom de ênfase | Inspector → Zoom → **Efeito**: Pulso (entra e sai animado), Fixo (sem animação), Entrada (só a entrada animada, com duração e curva), Empurrão (aproximação lenta pelo trecho todo), Impacto (punch rápido com tremor curto). |
 | Editar hook, legenda, cores, posições | Inspector → Hook / Legenda / Texto. **Salvar como padrão do projeto** grava no preset do canal. |
 | Escolher a capa | Inspector → Capa: **Usar este frame** e **Ver capa** (mostra a capa desenhada: frame sem legenda + hook diagramado, com a área 3:4 da grade do perfil em tracejado). |
@@ -28,6 +30,13 @@ Abre com `CF panel --job-dir <job>` (segundo plano; imprime o link, normalmente 
 | Descartar / restaurar corte | **Descartar** (tecla X). Num corte rejeitado pela curadoria, **Restaurar** traz de volta; depois o `next` pede só o criativo dele. |
 | Renderizar | **Renderizar aprovados**: barra de progresso, tempo restante, miniatura, **Cancelar**, links dos MP4 e **Abrir pasta de entrega**. |
 | Liberar espaço | **Limpar arquivos de trabalho** (confirmação; não roda durante render). |
+
+## Enquadramento 9:16 (automático)
+Com "Enquadramento automático (rosto e quem fala)" ligado (padrão), o ClipForge recorta sozinho a partir do vídeo:
+centraliza o rosto em cada plano, acompanha as trocas de câmera no quadro exato e, no plano aberto com duas ou mais
+pessoas, enquadra quem está falando (troca seca, como num switcher). Não precisa pedir à IA nem escrever `scenes` ou
+`staticCameraX`; esses campos só existem para um enquadramento manual que o usuário pediu explicitamente, e quando
+existem desligam o automático naquele corte.
 
 ## Regras que valem para você
 - Qualquer mudança de fala/borda tira a aprovação daquele corte (ele volta a pendente). É proposital.

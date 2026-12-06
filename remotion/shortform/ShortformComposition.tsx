@@ -284,7 +284,9 @@ export const ShortformComposition: React.FC<ShortformProps> = (props) => {
   const scale169 = 1920 / 1080;
   const rawLeft = 540 - camX * scale169;
   const videoLeft = Math.max(1080 - videoWidth169, Math.min(0, rawLeft));
-  const usePortraitContain = Boolean(props.isPortraitSource || props.containSource);
+  // Fonte horizontal sem plano manual: com enquadramento automático (track) recorta no rosto; sem ele, centro.
+  const autoFraming = Boolean(elems.tracking && Array.isArray(props.track) && props.track.length);
+  const usePortraitContain = Boolean(props.isPortraitSource || (props.containSource && !autoFraming));
 
   // Ponto de ancoragem do zoom (% do quadro 9:16). Rosto: posição do tracking na imagem enquadrada.
   const zoomOrigin = (() => {
