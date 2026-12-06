@@ -333,6 +333,34 @@ def rebuild_derived(job: Path, plan: dict[str, Any], clip: dict[str, Any], edl: 
     return edit
 
 
+def _full_reviews(clip: dict[str, Any]) -> bool:
+    """A curadoria completa (A, B e C passaram na primeira rodada cega) sustenta o corte sem decisão humana."""
+    ok = {r.get("role") for r in clip.get("reviews") or [] if r.get("status") == "passa" and r.get("blind_first_round")}
+    return {"A", "B", "C"} <= ok
+
+
+def _refresh_editorial_approval(plan: dict[str, Any], clip: dict[str, Any], note: str) -> None:
+    """Borda nova = conteúdo editorial novo. Com a curadoria completa, a decisão humana antiga só sai (a curadoria
+    continua valendo). Sem ela (corte trazido de volta ou de autor de destaque), a decisão humana é o que sustenta
+    o corte: quem mudou a borda no painel foi o próprio usuário, então ela passa a valer para o conteúdo atual.
+    A aprovação para render (human_decision) é invalidada à parte, como em qualquer edição."""
+    human = clip.get("human_editorial_approval")
+    if not human or human.get("editorial_sha256") == editorial_digest(plan, clip):
+        return
+    if _full_reviews(clip):
+        for k in ("human_editorial_approval", "editorial_sha256", "editorial_version"):
+            clip.pop(k, None)
+        return
+    clip["human_editorial_approval"] = {
+        **human,
+        "version": int(clip.get("editorial_version", clip.get("version", 1))),
+        "editorial_sha256": editorial_digest(plan, clip),
+        "notes": note,
+    }
+    if clip.get("editorial_sha256") is not None:
+        clip["editorial_sha256"] = clip["human_editorial_approval"]["editorial_sha256"]
+
+
 def save_clip(
     job: Path,
     cid: str,
@@ -387,12 +415,8 @@ def save_clip(
         if fields:
             clip.update(fields)
         was_approved = _invalidate_approval(clip) if user_edit else False
-        if ranges is not None and clip.get("human_editorial_approval") and                 clip["human_editorial_approval"].get("editorial_sha256") != editorial_digest(plan, clip):
-            # Borda nova = conteúdo editorial novo: a decisão humana anterior deixa de valer.
-            # Aprovar de novo no painel (approve_clip_in_plan) registra a decisão sobre o conteúdo atual.
-            clip.pop("human_editorial_approval", None)
-            clip.pop("editorial_sha256", None)
-            clip.pop("editorial_version", None)
+        if ranges is not None:
+            _refresh_editorial_approval(plan, clip, "Bordas ajustadas pelo usuário no painel.")
         Gatekeeper().validator.validate(plan)
         write_json(plan_path, plan)
         pdir = preview_dir(job, cid)
@@ -495,9 +519,7 @@ def _restore(job: Path, cid: str, snap: dict[str, Any]) -> None:
                 new[k] = cur[k]
         if new.get("human_decision") == "approved":
             _invalidate_approval(new)
-        if new.get("human_editorial_approval") and                 new["human_editorial_approval"].get("editorial_sha256") != editorial_digest(plan, new):
-            for k in ("human_editorial_approval", "editorial_sha256", "editorial_version"):
-                new.pop(k, None)
+        _refresh_editorial_approval(plan, new, "Bordas restauradas pelo usuário no painel (desfazer).")
         plan["clips"][idx] = new
         Gatekeeper().validator.validate(plan)
         write_json(plan_path, plan)

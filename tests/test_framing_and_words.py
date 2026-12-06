@@ -190,3 +190,19 @@ class TestManyEmphasis(unittest.TestCase):
         sub = schema["$defs"]["clip"]["properties"]["presentation"]["properties"]["emphasisWords"]
         items = [{"segmentId": 1, "wordIndex": i, "word": "w", "sourceStart": float(i), "role": "core"} for i in range(60)]
         jsonschema.validate(items, sub)
+
+
+class TestEditorialApprovalOnEdges(unittest.TestCase):
+    def test_restored_clip_keeps_a_valid_human_decision_after_new_edges(self):
+        from clipforge.gatekeeper import editorial_digest
+        plan = {"source": {"path": "x.mp4"}}
+        clip = {"id": "c", "version": 1, "source_start_seconds": 10.0, "source_end_seconds": 20.0,
+                "reviews": [{"role": "A", "status": "passa", "blind_first_round": True}]}
+        clip["human_editorial_approval"] = {"version": 1, "editorial_sha256": editorial_digest(plan, clip), "notes": "x"}
+        clip["source_start_seconds"] = 12.0
+        ce._refresh_editorial_approval(plan, clip, "Bordas ajustadas.")
+        self.assertEqual(clip["human_editorial_approval"]["editorial_sha256"], editorial_digest(plan, clip))
+        full = dict(clip, reviews=[{"role": r, "status": "passa", "blind_first_round": True} for r in "ABC"])
+        full["source_start_seconds"] = 13.0
+        ce._refresh_editorial_approval(plan, full, "Bordas ajustadas.")
+        self.assertNotIn("human_editorial_approval", full)
