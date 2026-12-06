@@ -48,7 +48,7 @@ const KaraokeCaptions: React.FC<{
     let cur: ShortformWord[] = [];
     for (const w of words) {
       cur.push(w);
-      if (cur.length >= perLine || /[.,!?…]$/.test(w.text)) {
+      if (cur.length >= perLine || /[.,!?…]$/.test(w.text) || w.breakAfter) {
         out.push({ words: cur, startMs: cur[0].startMs, endMs: cur[cur.length - 1].endMs + 240 });
         cur = [];
       }
@@ -356,11 +356,18 @@ export const ShortformComposition: React.FC<ShortformProps> = (props) => {
   ]);
   const capStyle = (editData.captionStyle || styleCfg.captions || "karaoke") as string;
   const allWords: ShortformWord[] = Array.isArray(props.captions) ? props.captions : [];
-  // As palavras de uma frase em destaque saem da legenda normal (a frase entra no lugar delas).
-  const words = React.useMemo(
-    () => (phrases.length ? allWords.filter((w) => !phrases.some((ph) => inPhrase(w, ph))) : allWords),
-    [allWords, phrases],
-  );
+  // As palavras de uma frase em destaque saem da legenda normal (a frase entra no lugar delas). A linha da
+  // legenda quebra antes da frase: nada de uma palavra de antes ficar na tela esperando a frase acabar.
+  const words = React.useMemo(() => {
+    if (!phrases.length) return allWords;
+    const isPh = allWords.map((w) => phrases.some((ph) => inPhrase(w, ph)));
+    const out: ShortformWord[] = [];
+    allWords.forEach((w, i) => {
+      if (isPh[i]) return;
+      out.push(isPh[i + 1] ? { ...w, breakAfter: true } : w);
+    });
+    return out;
+  }, [allWords, phrases]);
   const cues: StackedCue[] = Array.isArray(props.cues) ? props.cues : [];
 
   const proxyOffsetSec = Math.max(0, (props.inPointSeconds || 0) - (props.proxyHeadroomStart || 0));
@@ -519,19 +526,19 @@ export const ShortformComposition: React.FC<ShortformProps> = (props) => {
       {editData.captionsEnabled !== false && capStyle !== "none" && capStyle === "stacked" && cues.length > 0 && !phraseActive && (
         <ShortformStackedCaptions cues={cues} accent={capAccent} bottomPct={captionBottomPct} look={capLook} />
       )}
-      {editData.captionsEnabled !== false && capStyle === "karaoke" && (
+      {editData.captionsEnabled !== false && capStyle === "karaoke" && !phraseActive && (
         <KaraokeCaptions words={words} accent={capAccent} bottomPct={captionBottomPct} look={capLook} />
       )}
-      {editData.captionsEnabled !== false && capStyle === "scatter" && (
+      {editData.captionsEnabled !== false && capStyle === "scatter" && !phraseActive && (
         <ShortformScatterCaptions words={words} accent={capAccent} look={capLook} />
       )}
-      {editData.captionsEnabled !== false && (capStyle === "simples" || capStyle === "serifada" || capStyle === "classica") && (
+      {editData.captionsEnabled !== false && (capStyle === "simples" || capStyle === "serifada" || capStyle === "classica") && !phraseActive && (
         <ShortformSimpleCaptions words={words} variant={capStyle} accent={capAccent} bottomPct={captionBottomPct} look={capLook} />
       )}
       </BlendLayers>
       {phrases.length > 0 && (
         <BlendLayers blend={phraseLook?.blend} emphBlend={phraseLook?.emphBlend} zIndex={56}>
-          <PhraseCaptions phrases={phrases} words={allWords} accent={capAccent} bottomPct={captionBottomPct} look={phraseLook} />
+          <PhraseCaptions phrases={phrases} words={allWords} accent={capAccent} bottomPct={capLook?.y ?? captionBottomPct} look={phraseLook} />
         </BlendLayers>
       )}
 

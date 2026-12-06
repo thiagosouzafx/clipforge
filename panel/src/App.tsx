@@ -20,7 +20,7 @@ import { Inspector, type StyleHandlers, type VisualHandlers } from "./components
 import { Player, type PlayerHandle, type PositionGuide } from "./components/Player";
 import { CAPTION_DEFAULT_Y, captionHeightPct, hookHeightPct, type Positioning, type TextHandlers } from "./components/TextPanel";
 import { Timeline, type Span } from "./components/Timeline";
-import { HOOK_DEFAULTS } from "../../remotion/shortform/textStyle";
+import { HOOK_DEFAULTS, PHRASE_DEFAULTS } from "../../remotion/shortform/textStyle";
 import { Transcript, type TranscriptAction } from "./components/Transcript";
 import type { ZoomHandlers } from "./components/ZoomPanel";
 import { Button } from "./components/ui/button";
@@ -210,7 +210,13 @@ export function App() {
       if (kind) {
         player.current?.pause();
         const hookStart = tsRef.current.hook?.startSec ?? 0;
-        player.current?.seek(kind === "hook" ? hookStart + 1.2 : Math.max(5, (tsRef.current.hook?.endSec ?? 4.2) + 0.6));
+        // Frase: para no meio da primeira frase marcada (onde ela aparece inteira).
+        const ph = ((props?.editData as Record<string, any> | undefined)?.phrases ?? [])[0] as { start: number; end: number } | undefined;
+        player.current?.seek(
+          kind === "hook" ? hookStart + 1.2
+          : kind === "phrase" && ph ? Math.min(ph.end, ph.start + 1.4)
+          : Math.max(5, (tsRef.current.hook?.endSec ?? 4.2) + 0.6),
+        );
       }
     },
   };
@@ -284,6 +290,18 @@ export function App() {
       };
     }
     const c = ts.captions ?? {};
+    if (positioning === "phrase") {
+      const p = ts.phrase ?? {};
+      const sc = (p.scale ?? PHRASE_DEFAULTS.scale) * 61;
+      return {
+        kind: "phrase",
+        y: p.y ?? c.y ?? CAPTION_DEFAULT_Y,
+        heightPct: (2 * sc * 1.1 * 100) / 1920,
+        widthPct: 86,
+        align: p.align === "justify" || !p.align ? "center" : p.align,
+        onY: (y, commit) => textHandlers.onText({ phrase: { y } }, commit),
+      };
+    }
     return {
       kind: "captions",
       y: c.y ?? CAPTION_DEFAULT_Y,
@@ -371,6 +389,8 @@ export function App() {
     else if (a.kind === "phrase")
       edit("phrase", { spans: a.spans, on: a.on }, a.on ? `Frase em destaque em ${a.spans.length} trecho${a.spans.length > 1 ? "s" : ""}.` : "Frase em destaque retirada.");
     else if (a.kind === "gap") edit("gap", a, "Pausa ajustada à mão.");
+    else if (a.kind === "hide")
+      edit("hide", { words: a.words, hidden: a.hidden }, a.hidden ? `${a.words.length} palavra${a.words.length > 1 ? "s ocultas" : " oculta"} na legenda.` : "Palavra de volta na legenda.");
     else if (a.kind === "word") edit("word", { seg: a.seg, wi: a.wi, text: a.text }, `Palavra corrigida: "${a.text}".`);
     else if (a.kind === "zoomseg") edit("zoomseg", a, "Ênfase do trecho atualizada.");
     else if (a.kind === "joins")

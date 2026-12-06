@@ -364,7 +364,7 @@ function TypoBlock<L extends TextLook>({
   );
 }
 
-export type Positioning = "hook" | "captions" | null;
+export type Positioning = "hook" | "captions" | "phrase" | null;
 
 export interface TextHandlers {
   /** Prévia imediata; commit=true grava (com debounce) no plano. */
@@ -704,8 +704,10 @@ export function CaptionTextPanel({ clip, ts, busy, handlers }: { clip: Clip; ts:
 /** Frase em destaque: estilo das frases marcadas na transcrição (tecla F). */
 export function PhraseTextPanel({ clip, ts, busy, handlers }: { clip: Clip; ts: TextStyle; busy: boolean; handlers: TextHandlers }) {
   const fonts = useFonts();
+  const [open, setOpen] = usePositioning(clip.id, handlers);
   const locked = isLocked(clip, busy);
   const ph: PhraseLook = ts.phrase ?? {};
+  const phY = ph.y ?? ts.captions?.y ?? CAPTION_DEFAULT_Y;
   const accent = clip.style.accent || "#ff7713";
   const setPh = (p: LookPatch<PhraseLook>, commit = true) => handlers.onText({ phrase: p }, commit);
   return (
@@ -714,16 +716,42 @@ export function PhraseTextPanel({ clip, ts, busy, handlers }: { clip: Clip; ts: 
         Selecione uma frase na transcrição e aperte <kbd className="rounded-[3px] border border-border px-1 text-fg">F</kbd>. Ela sai da
         legenda normal e entra maior, com o visual abaixo. Vale para todas as frases marcadas deste corte.
       </p>
-      <Row label="Alinhar">
-        <Segmented value={ph.align ?? "center"} disabled={locked} onChange={(v) => setPh({ align: v === "center" ? null : v })} options={ALIGN_OPTS_J} />
-      </Row>
-      <Slider label="Palavras/linha" value={ph.perLine ?? PHRASE_DEFAULTS.perLine} min={1} max={8} step={1}
-        fmt={(v) => String(v)} disabled={locked}
-        onChange={(v) => setPh({ perLine: v === PHRASE_DEFAULTS.perLine ? null : v }, false)} onCommit={() => setPh({}, true)} />
-      <Slider label="Tamanho" value={ph.scale ?? PHRASE_DEFAULTS.scale} min={1} max={2.2} step={0.05}
-        fmt={(v) => `${Math.round(v * 100)}%`} disabled={locked} onChange={(v) => setPh({ scale: v }, false)} onCommit={() => setPh({}, true)} />
-      <Slider label="Altura" value={ph.y ?? ts.captions?.y ?? 25} min={SAFE_AREA.bottomPct - 8} max={80} step={0.5}
-        fmt={(v) => `${Math.round(v)}%`} disabled={locked} onChange={(v) => setPh({ y: v }, false)} onCommit={() => setPh({}, true)} />
+      <Collapsible
+        title="Posição"
+        summary={`${Math.round(phY)}% da base · ${ph.align ?? "center"}`}
+        open={open === "phrase"}
+        onToggle={() => setOpen(open === "phrase" ? null : "phrase")}
+      >
+        <Row label="Âncora">
+          <Segmented
+            value={phY < 30 ? "base" : phY < 52 ? "centro" : "topo"}
+            disabled={locked}
+            onChange={(v) => setPh({ y: v === "base" ? null : v === "centro" ? 42 : 66 })}
+            options={[
+              { id: "topo", label: "Topo" },
+              { id: "centro", label: "Centro" },
+              { id: "base", label: "Base" },
+            ]}
+          />
+        </Row>
+        <Slider label="Altura" value={phY} min={SAFE_AREA.bottomPct - 8} max={80} step={0.5}
+          fmt={(v) => `${Math.round(v)}%`} disabled={locked} onChange={(v) => setPh({ y: v }, false)} onCommit={() => setPh({}, true)} />
+        <Row label="Alinhar">
+          <Segmented value={ph.align ?? "center"} disabled={locked} onChange={(v) => setPh({ align: v === "center" ? null : v })} options={ALIGN_OPTS_J} />
+        </Row>
+        <Slider label="Palavras/linha" value={ph.perLine ?? PHRASE_DEFAULTS.perLine} min={1} max={8} step={1}
+          fmt={(v) => String(v)} disabled={locked}
+          onChange={(v) => setPh({ perLine: v === PHRASE_DEFAULTS.perLine ? null : v }, false)} onCommit={() => setPh({}, true)} />
+        <Slider label="Tamanho" value={ph.scale ?? PHRASE_DEFAULTS.scale} min={1} max={2.2} step={0.05}
+          fmt={(v) => `${Math.round(v * 100)}%`} disabled={locked} onChange={(v) => setPh({ scale: v }, false)} onCommit={() => setPh({}, true)} />
+        <button
+          disabled={locked}
+          onClick={() => setPh({ y: null, align: null, perLine: null, scale: null })}
+          className="flex items-center gap-1 text-[12px] text-muted hover:text-fg disabled:opacity-50"
+        >
+          <RotateCcw className="size-3" /> Posição padrão
+        </button>
+      </Collapsible>
       <Row label="Cor">
         <Swatches value={ph.color} options={TEXT_SWATCHES} disabled={locked} onPick={(c) => setPh({ color: c })} />
       </Row>

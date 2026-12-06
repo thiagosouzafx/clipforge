@@ -37,7 +37,7 @@ function buildLines(
     }
     cur.push(w);
     curText = cur.map((x) => x.text).join(" ");
-    if (/[.,!?…]$/.test(w.text)) flush();
+    if (/[.,!?…]$/.test(w.text) || w.breakAfter) flush();
   }
   flush();
 

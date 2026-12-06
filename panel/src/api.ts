@@ -150,6 +150,8 @@ export interface Word {
   phrase?: boolean;
   /** Texto corrigido à mão no painel. */
   fixed?: boolean;
+  /** Oculta na legenda (o vídeo e os tempos não mudam). */
+  hidden?: boolean;
   /** Por que está fora do corte (só em state "cut"). */
   cut?: "silence" | "manual";
 }

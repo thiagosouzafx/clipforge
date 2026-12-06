@@ -25,7 +25,7 @@ export interface PlayerHandle {
 
 /** Guias de safe area e arraste vertical do hook ou da legenda (seção "Posição" aberta no inspector). */
 export interface PositionGuide {
-  kind: "hook" | "captions";
+  kind: "hook" | "captions" | "phrase";
   /** Topo (hook) ou distância da base (legenda), em %. */
   y: number;
   heightPct: number;
@@ -57,7 +57,7 @@ function GuideOverlay({ guide }: { guide: PositionGuide }) {
       </span>
       <div
         role="slider"
-        aria-label={kind === "hook" ? "Posição vertical do hook" : "Altura da legenda"}
+        aria-label={kind === "hook" ? "Posição vertical do hook" : kind === "phrase" ? "Altura da frase em destaque" : "Altura da legenda"}
         aria-valuenow={Math.round(y)}
         tabIndex={0}
         className="absolute cursor-ns-resize rounded-[4px] border border-accent/80 hover:bg-accent/10"
@@ -86,7 +86,7 @@ function GuideOverlay({ guide }: { guide: PositionGuide }) {
         }}
       >
         <span className="absolute -top-5 left-0 rounded-[4px] bg-accent px-1 text-[11px] text-bg tabular-nums">
-          {kind === "hook" ? "Hook" : "Legenda"} · {Math.round(y)}%
+          {kind === "hook" ? "Hook" : kind === "phrase" ? "Frase" : "Legenda"} · {Math.round(y)}%
         </span>
       </div>
     </div>

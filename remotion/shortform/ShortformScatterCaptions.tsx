@@ -19,11 +19,13 @@ const SLOTS = [
 
 function groupScatter(words: ShortformWord[]): ScatterPair[] {
   const out: ScatterPair[] = [];
-  for (let i = 0; i < words.length; i += 2) {
-    const pair = words.slice(i, i + 2);
+  for (let i = 0; i < words.length; ) {
+    // Par de palavras; quebra antes de uma frase em destaque (breakAfter) para não juntar o antes e o depois.
+    const pair = words[i].breakAfter ? words.slice(i, i + 1) : words.slice(i, i + 2);
+    i += pair.length;
     if (!pair.length) continue;
     const startMs = pair[0].startMs;
-    const nextMs = words[i + 2]?.startMs;
+    const nextMs = words[i]?.startMs;
     const endMs = nextMs
       ? Math.max(pair[pair.length - 1].endMs, Math.min(nextMs + 120, startMs + 2200))
       : pair[pair.length - 1].endMs + 450;

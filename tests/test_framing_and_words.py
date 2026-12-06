@@ -149,3 +149,22 @@ class TestMotionSpec(unittest.TestCase):
             ce._merge_text_style({}, {"hook": {"motion": {"in": {"curve": "mola"}}}})
         with self.assertRaises(ValueError):
             ce._merge_text_style({}, {"phrase": {"align": "meio"}})
+
+
+class TestHideWord(unittest.TestCase):
+    def test_hide_word_drops_it_from_captions_without_cutting(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            job = panel_tests.TestReviewPanelB2._build_fixture_job(None, Path(tmp))  # type: ignore[arg-type]
+            cid = "clip-01"
+            before = ce.clip_words(job, cid)["words"]
+            w = next(x for x in before if x["state"] == "in")
+            edl_before = ce.load_edl(job, ce._clip(read_json(ce._plan_path(job)), cid))["ranges"]
+            ce.hide_words(job, cid, [(w["seg"], w["wi"])], True)
+            after = next(x for x in ce.clip_words(job, cid)["words"] if (x["seg"], x["wi"]) == (w["seg"], w["wi"]))
+            self.assertEqual((after["hidden"], after["text"], after["state"]), (True, w["text"], "in"))
+            n_hidden = len(read_json(ce.preview_dir(job, cid) / "captions.json"))
+            self.assertEqual(ce.load_edl(job, ce._clip(read_json(ce._plan_path(job)), cid))["ranges"], edl_before)
+            ce.hide_words(job, cid, [(w["seg"], w["wi"])], False)
+            back = next(x for x in ce.clip_words(job, cid)["words"] if (x["seg"], x["wi"]) == (w["seg"], w["wi"]))
+            self.assertFalse(back["hidden"])
+            self.assertEqual(len(read_json(ce.preview_dir(job, cid) / "captions.json")), n_hidden + 1)

@@ -18,7 +18,8 @@ export type TranscriptAction =
   | { kind: "zoomsegs"; spans: { start: number; end: number }[]; on: boolean }
   | { kind: "phrase"; spans: { start: number; end: number }[]; on: boolean }
   | { kind: "joins"; mode: "none" | "j" | "l"; ms: number }
-  | { kind: "word"; seg: number; wi: number; text: string };
+  | { kind: "word"; seg: number; wi: number; text: string }
+  | { kind: "hide"; words: { seg: number; wi: number }[]; hidden: boolean };
 
 interface Props {
   words: ClipWords | null;
@@ -95,6 +96,7 @@ export function Transcript({ words, currentSec, busy, onSeek, onAction, hover, o
     zoomSegments.some((z) => (w.start + w.end) / 2 >= z.sourceStart && (w.start + w.end) / 2 <= z.sourceEnd);
   const allZoom = live.length > 0 && live.every(inZoom);
   const allPhrase = live.length > 0 && live.every((w) => w.phrase);
+  const allHidden = live.length > 0 && live.every((w) => w.hidden);
   const spans = runs.map((r) => ({ start: r[0].start, end: r[r.length - 1].end }));
 
   const clear = () => {
@@ -107,6 +109,7 @@ export function Transcript({ words, currentSec, busy, onSeek, onAction, hover, o
     emph: () => live.length && onAction({ kind: "emphasis", words: live.map((w) => ({ seg: w.seg, wi: w.wi })), on: !allEmph }),
     zoom: () => live.length && onAction({ kind: "zoomsegs", spans, on: !allZoom }),
     phrase: () => live.length && onAction({ kind: "phrase", spans, on: !allPhrase }),
+    hide: () => live.length && onAction({ kind: "hide", words: live.map((w) => ({ seg: w.seg, wi: w.wi })), hidden: !allHidden }),
     toggle: () => first && onAction({ kind: "spans", spans, remove: !allCut }),
   };
 
@@ -143,6 +146,7 @@ export function Transcript({ words, currentSec, busy, onSeek, onAction, hover, o
         : k === "e" ? actions.emph
         : k === "z" ? actions.zoom
         : k === "f" ? actions.phrase
+        : k === "h" ? actions.hide
         : k === "f2" && order.length === 1 ? () => startEdit(order[0])
         : k === "delete" || k === "backspace" ? actions.toggle
         : k === "escape" ? clear
@@ -202,6 +206,14 @@ export function Transcript({ words, currentSec, busy, onSeek, onAction, hover, o
             </Button>
             <Button
               size="sm"
+              disabled={busy || !live.length}
+              onClick={actions.hide}
+              title="Some da legenda sem cortar o vídeo (para palavra duplicada ou inventada pela transcrição). O tempo do resto não muda."
+            >
+              {allHidden ? "Mostrar" : "Ocultar"} <Kbd>H</Kbd>
+            </Button>
+            <Button
+              size="sm"
               disabled={busy || selected.length !== 1}
               onClick={() => startEdit(order[0])}
               title="Corrigir o texto da palavra (legenda). Também com duplo clique na palavra."
@@ -229,6 +241,9 @@ export function Transcript({ words, currentSec, busy, onSeek, onAction, hover, o
           </span>
           <span>
             <span className="rounded-[3px] bg-fg/10 px-0.5 text-fg">abc</span> frase
+          </span>
+          <span>
+            <span className="text-muted line-through decoration-dashed">abc</span> oculta
           </span>
         </span>
       </div>
@@ -288,6 +303,7 @@ export function Transcript({ words, currentSec, busy, onSeek, onAction, hover, o
                   w.state === "cut" && !manual && "bg-silence/10 text-silence line-through decoration-silence/70 hover:bg-silence/20",
                   w.state === "out" && "text-muted/50 hover:text-muted",
                   w.emph && w.state === "in" && "font-semibold underline decoration-fg/60 underline-offset-4",
+                  w.state === "in" && w.hidden && "text-muted line-through decoration-muted decoration-dashed",
                   w.fixed && !w.emph && "underline decoration-dotted decoration-accent/70 underline-offset-4",
                   w.state === "in" && w.phrase && "bg-fg/10",
                   w.state === "in" &&
@@ -297,7 +313,7 @@ export function Transcript({ words, currentSec, busy, onSeek, onAction, hover, o
                   hovered && !isSel && "bg-accent/10",
                   isSel && "bg-accent/20 ring-1 ring-accent",
                 )}
-                title={`${fmtTime(w.start)}${w.fixed ? " · corrigida à mão" : ""} · duplo clique corrige o texto${manual ? " · removido à mão (Del restaura)" : w.state === "cut" ? " · caiu num silêncio removido (Del restaura)" : ""}`}
+                title={`${fmtTime(w.start)}${w.fixed ? " · corrigida à mão" : ""}${w.hidden ? " · oculta na legenda (H mostra)" : ""} · duplo clique corrige o texto${manual ? " · removido à mão (Del restaura)" : w.state === "cut" ? " · caiu num silêncio removido (Del restaura)" : ""}`}
               >
                 {w.text}
               </button>

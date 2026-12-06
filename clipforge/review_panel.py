@@ -1118,7 +1118,7 @@ class ReviewPanelHandler(BaseHTTPRequestHandler):
                     "history": ce.history_counts(job, cid)}
         labels = {"edges": "bordas", "silences": "pausas", "span": "trecho", "emphasis": "ênfase", "hook": "hook",
                   "cover": "capa", "style": "estilo", "textstyle": "texto", "visual-all": "visual em todos",
-                  "joins": "emenda", "zoom": "zoom", "word": "correção de palavra", "zoomseg": "ênfase", "gap": "ajuste de pausa", "phrase": "frase em destaque"}
+                  "joins": "emenda", "zoom": "zoom", "word": "correção de palavra", "zoomseg": "ênfase", "gap": "ajuste de pausa", "phrase": "frase em destaque", "hide": "palavra oculta"}
         snaps = None
         if action in labels:
             targets = [cid]
@@ -1167,6 +1167,9 @@ class ReviewPanelHandler(BaseHTTPRequestHandler):
             res = ce.set_joins(job, cid, str(payload.get("mode") or "none"), float(payload.get("ms") or 0))
         elif action == "word":
             res = ce.fix_word(job, cid, int(payload["seg"]), int(payload["wi"]), str(payload.get("text", "")))
+        elif action == "hide":
+            res = ce.hide_words(job, cid, [(int(x["seg"]), int(x["wi"])) for x in payload.get("words") or []],
+                                bool(payload.get("hidden", True)))
         elif action == "zoom":
             res = ce.set_zoom(job, cid, dict(payload.get("zoom") or {}))
         elif action == "zoomseg" and payload.get("spans"):

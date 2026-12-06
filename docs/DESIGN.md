@@ -67,7 +67,9 @@ O inspector é dividido por objeto, uma aba de cada vez (a aba escolhida fica sa
 - Mesclagem (blend mode) por parte: hook (linhas / linha em destaque), legenda (palavras / ênfase) e frase (frase / ênfase).
 - Frase em destaque: na transcrição, selecione e aperte `F`; a frase sai da legenda e entra com o estilo da seção
   "Frase em destaque" (alinhamento com justificado, palavras por linha, tamanho, altura, cor, fontes, efeitos e mesclagem).
-  Na transcrição, fundo `fg` a 10%.
+  Na transcrição, fundo `fg` a 10%. Enquanto a frase está na tela, a legenda normal some (a linha anterior quebra antes
+  da frase). "Posição" recolhível como a da legenda (âncora, altura, alinhar, palavras por linha, tamanho; arrastável no player).
+- Ocultar palavra (`H`): some da legenda sem cortar o vídeo; na transcrição, `muted` com tachado tracejado.
 - Animação (blocos "Animação da frase" e "Animação do hook"): prévia em loop no topo, desenhada pelo mesmo motor do render
   (`remotion/shortform/motion.ts` + `MotionText.tsx`) no tamanho real do vídeo reduzido; clique reinicia. Abaixo, presets
   em grade 3 colunas (passar o mouse toca o preset na prévia); escolher grava a especificação inteira e qualquer ajuste

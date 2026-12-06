@@ -1453,6 +1453,26 @@ def fix_word(job: Path, cid: str, seg: int, wi: int, text: str) -> dict[str, Any
     return save_clip(job, cid)
 
 
+def hide_words(job: Path, cid: str, words: list[tuple[int, int]], hidden: bool) -> dict[str, Any]:
+    """Oculta palavras da legenda sem cortar o vídeo: o áudio e os tempos ficam iguais, a palavra só não aparece.
+
+    Para palavras duplicadas ou inventadas pela transcrição. Fica em word_fixes com texto vazio (entra no desfazer);
+    mostrar de novo volta ao texto original da transcrição."""
+    if not words:
+        raise ValueError("Nenhuma palavra selecionada.")
+    meta = load_meta(job, cid)
+    fixes = dict(meta.get("word_fixes") or {})
+    for seg, wi in words:
+        key = f"{int(seg)}:{int(wi)}"
+        if hidden:
+            fixes[key] = ""
+        elif fixes.get(key) == "":
+            fixes.pop(key)
+    meta["word_fixes"] = fixes
+    save_meta(job, cid, meta)
+    return save_clip(job, cid)
+
+
 def clip_words(job: Path, cid: str, context: float = 8.0) -> dict[str, Any]:
     """Palavras do trecho e do entorno, marcadas como dentro, removidas (silêncio/manual) ou fora das bordas."""
     plan = read_json(_plan_path(job))
@@ -1464,6 +1484,8 @@ def clip_words(job: Path, cid: str, context: float = 8.0) -> dict[str, Any]:
     emph = {(int(x.get("segmentId", -1)), int(x.get("wordIndex", -1))) for x in (clip.get("presentation") or {}).get("emphasisWords") or []}
     phrases = [(float(p["sourceStart"]), float(p["sourceEnd"])) for p in (clip.get("presentation") or {}).get("phraseSegments") or []]
     fixes = load_meta(job, cid).get("word_fixes") or {}
+    base_text = {(int(sg.get("id", -1)), i): str(w.get("word", "")).strip()
+                 for sg in _transcript(job).get("segments", []) for i, w in enumerate(sg.get("words") or [])}
     words = []
     for seg in _transcript(job, cid).get("segments", []):
         for wi, w in enumerate(seg.get("words") or []):
@@ -1484,9 +1506,12 @@ def clip_words(job: Path, cid: str, context: float = 8.0) -> dict[str, Any]:
             if out_t is not None and kept < min(0.18, 0.5 * max(0.01, we - ws)):
                 out_t = None
             state = "in" if out_t is not None else ("cut" if s <= mid <= e else "out")
-            words.append({"seg": int(seg.get("id", -1)), "wi": wi, "text": w["word"].strip(), "start": round(ws, 3),
+            hidden = fixes.get(f"{int(seg.get('id', -1))}:{wi}") == ""
+            words.append({"seg": int(seg.get("id", -1)), "wi": wi,
+                          "text": base_text.get((int(seg.get("id", -1)), wi), "") if hidden else w["word"].strip(),
+                          "hidden": hidden, "start": round(ws, 3),
                           "end": round(we, 3), "state": state, "t": out_t, "emph": (int(seg.get("id", -1)), wi) in emph,
-                          "fixed": f"{int(seg.get('id', -1))}:{wi}" in fixes,
+                          "fixed": f"{int(seg.get('id', -1))}:{wi}" in fixes and not hidden,
                           "phrase": any(a - 0.02 <= mid <= b + 0.02 for a, b in phrases)})
     meta = load_meta(job, cid)
     silences, min_pause = silence_settings(meta, load_preset(job))

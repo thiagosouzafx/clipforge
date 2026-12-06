@@ -8,6 +8,8 @@ export interface ShortformWord {
   confidence?: number;
   emphasized?: boolean;
   emphRole?: string;
+  /** Quebra a linha depois desta palavra (antes de uma frase em destaque). */
+  breakAfter?: boolean;
 }
 
 export interface StackedCueWord {
