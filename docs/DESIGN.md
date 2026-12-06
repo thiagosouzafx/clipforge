@@ -66,7 +66,16 @@ O inspector é dividido por objeto, uma aba de cada vez (a aba escolhida fica sa
 "Salvar como padrão" ficam num rodapé fixo do inspector (ações raras, longe do trabalho do dia a dia).
 - Mesclagem (blend mode) por parte: hook (linhas / linha em destaque), legenda (palavras / ênfase) e frase (frase / ênfase).
 - Frase em destaque: na transcrição, selecione e aperte `F`; a frase sai da legenda e entra com o estilo da seção
-  "Frase em destaque" (animação, tamanho, altura, cor, fontes, efeitos e mesclagem). Na transcrição, fundo `fg` a 10%.
+  "Frase em destaque" (alinhamento com justificado, palavras por linha, tamanho, altura, cor, fontes, efeitos e mesclagem).
+  Na transcrição, fundo `fg` a 10%.
+- Animação (blocos "Animação da frase" e "Animação do hook"): prévia em loop no topo, desenhada pelo mesmo motor do render
+  (`remotion/shortform/motion.ts` + `MotionText.tsx`) no tamanho real do vídeo reduzido; clique reinicia. Abaixo, presets
+  em grade 3 colunas (passar o mouse toca o preset na prévia); escolher grava a especificação inteira e qualquer ajuste
+  marca "· ajustado" no chip, com "Restaurar <preset>". Depois: "Anima por" (Letra/Palavra/Linha/Bloco), "Ritmo" só na
+  frase (Na fala / Escalonado) e um cartão com abas Entrada | Saída: duração, curva (6 ícones da curva desenhada; na
+  saída, espelhados), intervalo entre unidades, máscara e "De onde vem / Para onde vai" (vertical, horizontal, escala,
+  rotação, opacidade, desfoque, espaçamento). Na saída, atalhos "Seguir o movimento" e "Voltar por onde entrou".
+  Hook sem animação nova mostra o chip "Clássica" (a entrada antiga, para cortes já aprovados não mudarem).
 
 ### Inspector · Texto
 - Hook e Legenda: seletor de fonte com o nome desenhado na própria fonte (lista = `public/fonts`; soltar um .ttf basta).

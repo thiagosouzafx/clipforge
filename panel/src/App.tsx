@@ -279,7 +279,7 @@ export function App() {
         y: h.y ?? HOOK_DEFAULTS.y,
         heightPct: hookHeightPct(Math.max(1, clip.hook_lines.length), h.scale ?? 1, h.labelShow !== false && Boolean(clip.hook_label)),
         widthPct: h.maxWidth ?? HOOK_DEFAULTS.maxWidth,
-        align: h.align ?? "center",
+        align: h.align === "justify" ? "center" : h.align ?? "center",
         onY: (y, commit) => textHandlers.onText({ hook: { y } }, commit),
       };
     }

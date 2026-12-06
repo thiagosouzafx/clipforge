@@ -1,6 +1,8 @@
 import React from "react";
 import { AbsoluteFill, Audio, Easing, Img, OffthreadVideo, Sequence, interpolate, spring, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
 import { measureTextWidth } from "../captions/measure";
+import { DEFAULT_HOOK_MOTION, blockState, normalizeMotion, presetSpec, stateStyle, type MotionSpec } from "./motion";
+import { MotionText } from "./MotionText";
 import { HOOK_DEFAULTS, SAFE_AREA, applyLook, fontFamilyFor, partVisibility, useBlendPart, type HookLook } from "./textStyle";
 
 const FLASH_DURATION = 5;
@@ -101,7 +103,9 @@ export const HookIntro: React.FC<{
   const accentIdx = look && accentLine !== undefined ? Math.min(accentLine, lines.length - 1) : lines.length - 1;
   const startFrame = Math.max(0, Math.round((look?.startSec ?? 0) * fps));
   const endFrame = Math.max(startFrame + 24, Math.round((look?.endSec ?? endSec) * fps));
-  if (frame < startFrame || frame > endFrame + 10) return null;
+  // Motor novo: com motion salvo ou bloco justificado (o caminho antigo continua igual para cortes aprovados).
+  const spec: MotionSpec | null = look && (look.motion || look.align === "justify") ? { ...normalizeMotion(look.motion, DEFAULT_HOOK_MOTION), sync: "ritmo" } : null;
+  if (frame < startFrame || frame > endFrame + (spec ? 0 : 10)) return null;
   const f = frame - startFrame;
 
   const anim = look?.anim ?? HOOK_DEFAULTS.anim;
@@ -120,7 +124,7 @@ export const HookIntro: React.FC<{
   const y = anim === "subir" ? (1 - enter) * -28 + (1 - exit) * -18 : 0;
   const popScale = anim === "pop" ? 0.82 + 0.18 * enter : 1;
 
-  const renderLine = (ln: string, li: number) => {
+  const lineStyleFor = (li: number): React.CSSProperties => {
     const isAccent = li === accentIdx;
     let base: React.CSSProperties;
     let allowBox = true;
@@ -162,13 +166,23 @@ export const HookIntro: React.FC<{
       };
     }
     if (look) base = { fontFamily: "'Poppins', sans-serif", ...base };
-    return (
-      <span key={li} style={applyLook(base, look, { emph: isAccent, glowColor: isAccent ? color : "#FFFFFF", allowBox, part })}>
-        {ln}
-      </span>
-    );
+    return applyLook(base, look, { emph: isAccent, glowColor: isAccent ? color : "#FFFFFF", allowBox, part });
   };
+  const renderLine = (ln: string, li: number) => (
+    <span key={li} style={lineStyleFor(li)}>
+      {ln}
+    </span>
+  );
 
+  // Com o motor novo, o pill anda com o bloco (sem máscara: num recorte ele sumiria inteiro).
+  let pillMotion: React.CSSProperties = {};
+  if (spec) {
+    const soft = (ph: MotionSpec["in"]) =>
+      ph.mask ? { ...ph, mask: false, state: { opacity: 0, y: (ph.state.y ?? 0) >= 0 ? 14 : -14 } } : ph;
+    const ps: MotionSpec = { ...spec, unit: "bloco", in: soft(spec.in), out: soft(spec.out) };
+    const st = stateStyle(blockState(ps, frame / fps, startFrame / fps, endFrame / fps), false);
+    pillMotion = { opacity: st.opacity, transform: st.transform, filter: st.filter };
+  }
   // Pill (rótulo): mostrar/ocultar, texto, cores, fonte, caixa alta e posição relativa ao hook.
   const pillPos = !label || look?.labelShow === false ? null : look?.labelPos ?? "above";
   const pill = pillPos ? (
@@ -189,6 +203,7 @@ export const HookIntro: React.FC<{
         fontStyle: "normal",
         WebkitTextStroke: "0px transparent",
         textShadow: "none",
+        ...pillMotion,
         ...partVisibility(part, false),
       }}
     >
@@ -197,8 +212,9 @@ export const HookIntro: React.FC<{
   ) : null;
   const align = look?.align ?? HOOK_DEFAULTS.align;
   // Alinhado à esquerda/direita: o bloco começa na margem segura e não passa da margem oposta.
-  const blockW = (Math.min(maxWidthPct, align === "center" ? 100 : 100 - 2 * SAFE_AREA.sidePct) / 100) * width;
-  const side = align === "center" ? (width - blockW) / 2 : (SAFE_AREA.sidePct / 100) * width;
+  const centered = align === "center" || align === "justify";
+  const blockW = (Math.min(maxWidthPct, centered ? 100 : 100 - 2 * SAFE_AREA.sidePct) / 100) * width;
+  const side = centered ? (width - blockW) / 2 : (SAFE_AREA.sidePct / 100) * width;
   return (
     <div
       style={{
@@ -213,12 +229,12 @@ export const HookIntro: React.FC<{
         flexDirection: "column",
         alignItems: align === "left" ? "flex-start" : align === "right" ? "flex-end" : "center",
         gap: 8,
-        opacity: op,
-        transform: `translateY(${y.toFixed(1)}px) scale(${popScale.toFixed(3)})`,
-        transformOrigin: "50% 0%",
+        ...(spec
+          ? {}
+          : { opacity: op, transform: `translateY(${y.toFixed(1)}px) scale(${popScale.toFixed(3)})`, transformOrigin: "50% 0%" }),
         pointerEvents: "none",
         zIndex: 60,
-        textAlign: align,
+        textAlign: align === "justify" ? "center" : align,
         fontFamily: "'Poppins', sans-serif",
         fontWeight: 900,
         fontSize: baseSize,
@@ -227,7 +243,21 @@ export const HookIntro: React.FC<{
       }}
     >
       {pillPos === "above" && pill}
-      {lines.map(renderLine)}
+      {spec ? (
+        <MotionText
+          spec={spec}
+          t={frame / fps}
+          blockStart={startFrame / fps}
+          blockEnd={endFrame / fps}
+          lines={lines.map((ln) => ln.split(/\s+/).filter(Boolean).map((text) => ({ text })))}
+          align={align}
+          lineStyle={lineStyleFor}
+          wordGap="0.26em"
+          lineGap={8}
+        />
+      ) : (
+        lines.map(renderLine)
+      )}
       {pillPos === "below" && pill}
     </div>
   );
@@ -254,6 +284,8 @@ export const CoverOverlay: React.FC<{
   const coverLook: HookLook = {
     ...(look || {}),
     anim: "nenhuma",
+    // Capa é um quadro parado: com o motor novo (justificado ou motion salvo), tudo já em repouso.
+    motion: look?.motion || look?.align === "justify" ? presetSpec("seco") : undefined,
     startSec: 0,
     endSec: 1e6,
     y: 57,

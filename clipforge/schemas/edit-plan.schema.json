@@ -1200,7 +1200,8 @@
                       "enum": [
                         "left",
                         "center",
-                        "right"
+                        "right",
+                        "justify"
                       ]
                     },
                     "y": {
@@ -1300,6 +1301,170 @@
                         "color",
                         "luminosity"
                       ]
+                    },
+                    "motion": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "preset": {
+                          "type": "string",
+                          "maxLength": 24
+                        },
+                        "unit": {
+                          "enum": [
+                            "letra",
+                            "palavra",
+                            "linha",
+                            "bloco"
+                          ]
+                        },
+                        "sync": {
+                          "enum": [
+                            "fala",
+                            "ritmo"
+                          ]
+                        },
+                        "in": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "dur": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 3000
+                            },
+                            "stagger": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1000
+                            },
+                            "curve": {
+                              "enum": [
+                                "suave",
+                                "expo",
+                                "preciso",
+                                "ressalto",
+                                "inout",
+                                "linear"
+                              ]
+                            },
+                            "mask": {
+                              "type": "boolean"
+                            },
+                            "state": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "properties": {
+                                "x": {
+                                  "type": "number",
+                                  "minimum": -600,
+                                  "maximum": 600
+                                },
+                                "y": {
+                                  "type": "number",
+                                  "minimum": -600,
+                                  "maximum": 600
+                                },
+                                "scale": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 4
+                                },
+                                "rot": {
+                                  "type": "number",
+                                  "minimum": -180,
+                                  "maximum": 180
+                                },
+                                "opacity": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 1
+                                },
+                                "blur": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 60
+                                },
+                                "track": {
+                                  "type": "number",
+                                  "minimum": -0.2,
+                                  "maximum": 2
+                                }
+                              }
+                            }
+                          }
+                        },
+                        "out": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "dur": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 3000
+                            },
+                            "stagger": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1000
+                            },
+                            "curve": {
+                              "enum": [
+                                "suave",
+                                "expo",
+                                "preciso",
+                                "ressalto",
+                                "inout",
+                                "linear"
+                              ]
+                            },
+                            "mask": {
+                              "type": "boolean"
+                            },
+                            "state": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "properties": {
+                                "x": {
+                                  "type": "number",
+                                  "minimum": -600,
+                                  "maximum": 600
+                                },
+                                "y": {
+                                  "type": "number",
+                                  "minimum": -600,
+                                  "maximum": 600
+                                },
+                                "scale": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 4
+                                },
+                                "rot": {
+                                  "type": "number",
+                                  "minimum": -180,
+                                  "maximum": 180
+                                },
+                                "opacity": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 1
+                                },
+                                "blur": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 60
+                                },
+                                "track": {
+                                  "type": "number",
+                                  "minimum": -0.2,
+                                  "maximum": 2
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
                     }
                   }
                 },
@@ -1514,6 +1679,183 @@
                         "fade",
                         "impacto"
                       ]
+                    },
+                    "motion": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "preset": {
+                          "type": "string",
+                          "maxLength": 24
+                        },
+                        "unit": {
+                          "enum": [
+                            "letra",
+                            "palavra",
+                            "linha",
+                            "bloco"
+                          ]
+                        },
+                        "sync": {
+                          "enum": [
+                            "fala",
+                            "ritmo"
+                          ]
+                        },
+                        "in": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "dur": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 3000
+                            },
+                            "stagger": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1000
+                            },
+                            "curve": {
+                              "enum": [
+                                "suave",
+                                "expo",
+                                "preciso",
+                                "ressalto",
+                                "inout",
+                                "linear"
+                              ]
+                            },
+                            "mask": {
+                              "type": "boolean"
+                            },
+                            "state": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "properties": {
+                                "x": {
+                                  "type": "number",
+                                  "minimum": -600,
+                                  "maximum": 600
+                                },
+                                "y": {
+                                  "type": "number",
+                                  "minimum": -600,
+                                  "maximum": 600
+                                },
+                                "scale": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 4
+                                },
+                                "rot": {
+                                  "type": "number",
+                                  "minimum": -180,
+                                  "maximum": 180
+                                },
+                                "opacity": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 1
+                                },
+                                "blur": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 60
+                                },
+                                "track": {
+                                  "type": "number",
+                                  "minimum": -0.2,
+                                  "maximum": 2
+                                }
+                              }
+                            }
+                          }
+                        },
+                        "out": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "dur": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 3000
+                            },
+                            "stagger": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1000
+                            },
+                            "curve": {
+                              "enum": [
+                                "suave",
+                                "expo",
+                                "preciso",
+                                "ressalto",
+                                "inout",
+                                "linear"
+                              ]
+                            },
+                            "mask": {
+                              "type": "boolean"
+                            },
+                            "state": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "properties": {
+                                "x": {
+                                  "type": "number",
+                                  "minimum": -600,
+                                  "maximum": 600
+                                },
+                                "y": {
+                                  "type": "number",
+                                  "minimum": -600,
+                                  "maximum": 600
+                                },
+                                "scale": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 4
+                                },
+                                "rot": {
+                                  "type": "number",
+                                  "minimum": -180,
+                                  "maximum": 180
+                                },
+                                "opacity": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 1
+                                },
+                                "blur": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 60
+                                },
+                                "track": {
+                                  "type": "number",
+                                  "minimum": -0.2,
+                                  "maximum": 2
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "align": {
+                      "enum": [
+                        "left",
+                        "center",
+                        "right",
+                        "justify"
+                      ]
+                    },
+                    "perLine": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 8
                     }
                   }
                 }

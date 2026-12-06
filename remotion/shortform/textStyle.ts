@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useState } from "react";
 import { continueRender, delayRender, staticFile } from "remotion";
+import type { MotionSpec } from "./motion";
 
 /**
  * Ajustes de tipografia do painel (presentation.textStyle → editData.hook.look / captionConfig.look).
@@ -37,11 +38,17 @@ export interface PhraseLook extends TextLook {
   scale?: number;
   /** Base do bloco, em % da altura (como a legenda). */
   y?: number;
+  /** Legado (antes do motor de animação); vale só sem `motion`. */
   anim?: PhraseAnim;
+  /** Animação granular (presets viram ajustes). */
+  motion?: Partial<MotionSpec>;
+  align?: "left" | "center" | "right" | "justify";
+  /** Palavras por linha. */
+  perLine?: number;
 }
 
 export type PhraseAnim = "palavra" | "subir" | "pop" | "fade" | "impacto";
-export const PHRASE_DEFAULTS = { scale: 1.35, anim: "palavra" as PhraseAnim, color: "#FFFFFF" };
+export const PHRASE_DEFAULTS = { scale: 1.35, anim: "palavra" as PhraseAnim, color: "#FFFFFF", perLine: 3 };
 
 /**
  * Camadas de mesclagem: com blend definido, o texto é desenhado duas vezes (uma camada para a parte base e outra
@@ -88,7 +95,8 @@ export interface CaptionLook extends TextLook {
 }
 
 export interface HookLook extends TextLook {
-  align?: "left" | "center" | "right";
+  /** justify: cada linha ocupa a largura do bloco (só com o motor de animação). */
+  align?: "left" | "center" | "right" | "justify";
   /** Topo do bloco do hook, em % da altura. */
   y?: number;
   /** Largura máxima do bloco, em % da largura. */
@@ -97,7 +105,10 @@ export interface HookLook extends TextLook {
   /** Entrada (s) e saída (s) do hook na linha do tempo do corte. */
   startSec?: number;
   endSec?: number;
+  /** Entrada antiga (cortes sem `motion`). */
   anim?: "subir" | "fade" | "pop" | "nenhuma";
+  /** Animação granular do hook (entrada e saída, por linha, palavra, letra ou bloco). */
+  motion?: Partial<MotionSpec>;
   /** Pill acima/abaixo do hook. */
   labelShow?: boolean;
   labelPos?: "above" | "below";

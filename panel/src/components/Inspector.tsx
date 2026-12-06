@@ -2,7 +2,8 @@ import { isOut } from "../lib";
 import { AlertTriangle, Check, Redo2, Undo2, X } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import type { Clip, ClipStyle, Review, StyleOption, TextStyle } from "../api";
-import { CaptionTextPanel, HookTextPanel, PhraseTextPanel, type TextHandlers } from "./TextPanel";
+import { CaptionTextPanel, HookTextPanel, PhraseTextPanel, isLocked, type TextHandlers } from "./TextPanel";
+import { HookMotionPanel, PhraseMotionPanel } from "./MotionEditor";
 import { ZoomPanel, type ZoomHandlers } from "./ZoomPanel";
 import { fmtDuration, fmtTime } from "../api";
 import { cn } from "../lib";
@@ -507,6 +508,9 @@ export function Inspector({
             <Block title="Frase em destaque">
               <PhraseTextPanel clip={clip} ts={ts} busy={busy} handlers={textHandlers} />
             </Block>
+            <Block title="Animação da frase">
+              <PhraseMotionPanel clip={clip} ts={ts} locked={isLocked(clip, busy)} onText={textHandlers.onText} />
+            </Block>
           </>
         )}
         {tab === "hook" && hasHook && (
@@ -517,6 +521,11 @@ export function Inspector({
             {clip.style.headline !== "none" && (
               <Block title="Visual">
                 <HookTextPanel clip={clip} ts={ts} busy={busy} handlers={textHandlers} />
+              </Block>
+            )}
+            {clip.style.headline !== "none" && (
+              <Block title="Animação do hook">
+                <HookMotionPanel clip={clip} ts={ts} locked={isLocked(clip, busy)} onText={textHandlers.onText} />
               </Block>
             )}
           </>

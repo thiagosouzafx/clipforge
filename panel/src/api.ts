@@ -72,13 +72,19 @@ export type BlendMode =
   | "hard-light" | "soft-light" | "difference" | "exclusion" | "hue" | "saturation" | "color" | "luminosity";
 
 export type PhraseAnim = "palavra" | "subir" | "pop" | "fade" | "impacto";
+export type { MotionSpec } from "../../remotion/shortform/motion";
+import type { MotionSpec } from "../../remotion/shortform/motion";
 
 /** Frase em destaque: estilo próprio para as frases marcadas na transcrição (tecla F). */
 export interface PhraseLook extends TextLook {
   color?: string;
   scale?: number;
   y?: number;
+  /** Legado: vale só sem `motion`. */
   anim?: PhraseAnim;
+  motion?: MotionSpec;
+  align?: "left" | "center" | "right" | "justify";
+  perLine?: number;
 }
 
 export interface CaptionLook extends TextLook {
@@ -90,13 +96,14 @@ export interface CaptionLook extends TextLook {
 }
 
 export interface HookLook extends TextLook {
-  align?: "left" | "center" | "right";
+  align?: "left" | "center" | "right" | "justify";
   y?: number;
   maxWidth?: number;
   scale?: number;
   startSec?: number;
   endSec?: number;
   anim?: "subir" | "fade" | "pop" | "nenhuma";
+  motion?: MotionSpec;
   labelShow?: boolean;
   labelPos?: "above" | "below";
   labelBg?: string;

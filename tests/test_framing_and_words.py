@@ -127,3 +127,25 @@ class TestPhraseAccents(unittest.TestCase):
             ce._merge_text_style({}, {"hook": {"blend": "brilho"}})
         with self.assertRaises(ValueError):
             ce._merge_text_style({}, {"phrase": {"anim": "girar"}})
+
+
+class TestMotionSpec(unittest.TestCase):
+    def test_motion_is_validated_and_clamped(self):
+        ts = ce._merge_text_style({}, {
+            "phrase": {"align": "justify", "perLine": 12, "motion": {
+                "preset": "subida", "unit": "palavra", "sync": "fala",
+                "in": {"dur": 9000, "curve": "expo", "stagger": 40, "mask": True, "state": {"y": 38, "opacity": 0, "zz": 3}},
+                "out": {"dur": 260, "curve": "suave", "stagger": 0, "state": {"blur": 999}}}},
+            "hook": {"align": "justify", "motion": {"unit": "linha", "in": {"state": {"x": -70}}}}})
+        m = ts["phrase"]["motion"]
+        self.assertEqual(m["in"]["dur"], 3000)
+        self.assertEqual(m["in"]["state"], {"y": 38.0, "opacity": 0.0})
+        self.assertEqual(m["out"]["state"], {"blur": 60})
+        self.assertEqual((ts["phrase"]["align"], ts["phrase"]["perLine"]), ("justify", 8))
+        self.assertEqual(ts["hook"]["motion"]["unit"], "linha")
+        with self.assertRaises(ValueError):
+            ce._merge_text_style({}, {"phrase": {"motion": {"unit": "frase"}}})
+        with self.assertRaises(ValueError):
+            ce._merge_text_style({}, {"hook": {"motion": {"in": {"curve": "mola"}}}})
+        with self.assertRaises(ValueError):
+            ce._merge_text_style({}, {"phrase": {"align": "meio"}})

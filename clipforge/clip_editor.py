@@ -895,13 +895,61 @@ def set_hook(job: Path, cid: str, lines: list[str], accent_line: int | None, lab
 TEXT_KEYS = {"font", "emphFont", "uppercase", "shadow", "stroke", "glow", "box", "boxOpacity", "emphColor", "blend", "emphBlend"}
 POS_KEYS = {"align", "y", "maxWidth", "scale"}
 LABEL_KEYS = {"labelShow", "labelPos", "labelBg", "labelColor", "labelFont", "labelUppercase"}
-HOOK_KEYS = TEXT_KEYS | POS_KEYS | LABEL_KEYS | {"startSec", "endSec", "anim"}
+HOOK_KEYS = TEXT_KEYS | POS_KEYS | LABEL_KEYS | {"startSec", "endSec", "anim", "motion"}
 CAPTION_KEYS = TEXT_KEYS | POS_KEYS | {"wordsPerLine"}
 # Frase em destaque: estilo próprio (cor, tamanho relativo à legenda, base e animação).
-PHRASE_KEYS = TEXT_KEYS | {"color", "scale", "y", "anim"}
+PHRASE_KEYS = TEXT_KEYS | {"color", "scale", "y", "anim", "motion", "align", "perLine"}
 BLEND_MODES = {"normal", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn", "hard-light",
                "soft-light", "difference", "exclusion", "hue", "saturation", "color", "luminosity"}
 PHRASE_ANIMS = {"palavra", "subir", "pop", "fade", "impacto"}
+# Motor de animação (remotion/shortform/motion.ts): unidade, ritmo e as fases de entrada/saída.
+MOTION_UNITS = {"letra", "palavra", "linha", "bloco"}
+MOTION_CURVES = {"suave", "expo", "preciso", "ressalto", "inout", "linear"}
+MOTION_STATE = {"x": (-600, 600), "y": (-600, 600), "scale": (0, 4), "rot": (-180, 180), "opacity": (0, 1),
+                "blur": (0, 60), "track": (-0.2, 2)}
+ALIGNS = {"left", "center", "right", "justify"}
+
+
+def _clean_motion(m: Any) -> dict[str, Any]:
+    """Valida e limita a especificação de animação vinda do painel."""
+    if not isinstance(m, dict):
+        raise ValueError("Animação inválida")
+    out: dict[str, Any] = {}
+    if m.get("preset") is not None:
+        out["preset"] = str(m["preset"])[:24]
+    if m.get("unit") is not None:
+        if m["unit"] not in MOTION_UNITS:
+            raise ValueError(f"Unidade de animação desconhecida: {m['unit']}")
+        out["unit"] = m["unit"]
+    if m.get("sync") is not None:
+        if m["sync"] not in {"fala", "ritmo"}:
+            raise ValueError(f"Ritmo desconhecido: {m['sync']}")
+        out["sync"] = m["sync"]
+    for ph in ("in", "out"):
+        p = m.get(ph)
+        if p is None:
+            continue
+        if not isinstance(p, dict):
+            raise ValueError("Fase de animação inválida")
+        q: dict[str, Any] = {}
+        if p.get("dur") is not None:
+            q["dur"] = max(0, min(3000, round(float(p["dur"]))))
+        if p.get("stagger") is not None:
+            q["stagger"] = max(0, min(1000, round(float(p["stagger"]))))
+        if p.get("curve") is not None:
+            if p["curve"] not in MOTION_CURVES:
+                raise ValueError(f"Curva desconhecida: {p['curve']}")
+            q["curve"] = p["curve"]
+        if p.get("mask") is not None:
+            q["mask"] = bool(p["mask"])
+        st = {}
+        for k, v in (p.get("state") or {}).items():
+            if k in MOTION_STATE and v is not None:
+                lo, hi = MOTION_STATE[k]
+                st[k] = max(lo, min(hi, round(float(v), 4)))
+        q["state"] = st
+        out[ph] = q
+    return out
 FONT_EXTS = {".ttf", ".otf", ".woff", ".woff2"}
 TEXT_MARKER = "# Visual salvo pelo painel (\"Salvar como padrão do projeto\"); o painel reescreve daqui para baixo."
 
@@ -931,6 +979,12 @@ def _clean_look(look: dict[str, Any] | None, keys: set[str]) -> dict[str, Any]:
             raise ValueError(f"Mesclagem desconhecida: {v}")
         if k == "anim" and "color" in keys and v not in PHRASE_ANIMS:
             raise ValueError(f"Animação de frase desconhecida: {v}")
+        if k == "motion":
+            v = _clean_motion(v)
+        if k == "align" and v not in ALIGNS:
+            raise ValueError(f"Alinhamento desconhecido: {v}")
+        if k == "perLine":
+            v = max(1, min(8, int(v)))
         out[k] = v
     return out
 

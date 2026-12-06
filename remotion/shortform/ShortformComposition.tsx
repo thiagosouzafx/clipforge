@@ -12,6 +12,8 @@ import {
   useVideoConfig,
 } from "remotion";
 import { useCaptionFonts } from "../captions/fonts";
+import { DEFAULT_PHRASE_MOTION, LEGACY_PHRASE_PRESET, normalizeMotion } from "./motion";
+import { MotionText, groupLines } from "./MotionText";
 import { BehindWordsOverlay, CoverOverlay, CutFlashes, HookIntro, InsertsOverlay, SplitFrameOverlay } from "./ShortformCustomGraphics";
 import { ShortformScatterCaptions } from "./ShortformScatterCaptions";
 import { ShortformSimpleCaptions } from "./ShortformSimpleCaptions";
@@ -132,32 +134,32 @@ const PhraseCaptions: React.FC<{
   if (!ph) return null;
   const list = words.filter((w) => inPhrase(w, ph));
   if (!list.length) return null;
-  const anim = look?.anim ?? PHRASE_DEFAULTS.anim;
+  const spec = normalizeMotion(
+    look?.motion,
+    look?.motion ? DEFAULT_PHRASE_MOTION : LEGACY_PHRASE_PRESET[look?.anim ?? ""] ?? DEFAULT_PHRASE_MOTION,
+  );
   const size = Math.round(61 * (look?.scale ?? PHRASE_DEFAULTS.scale));
-  const startF = Math.round(ph.start * fps);
-  const f = frame - startF;
-  const enter = spring({ frame: f, fps, config: { damping: 14, stiffness: 190, mass: 0.7 } });
-  const exit = interpolate(tSec, [ph.end + PHRASE_TAIL_SEC - 0.2, ph.end + PHRASE_TAIL_SEC], [1, 0], {
-    extrapolateLeft: "clamp",
-    extrapolateRight: "clamp",
-  });
-  let blockOp = 1;
-  let blockT = "";
-  if (anim === "subir") {
-    blockOp = Math.min(1, f / 5);
-    blockT = `translateY(${((1 - enter) * 60).toFixed(1)}px)`;
-  } else if (anim === "pop") {
-    blockOp = Math.min(1, f / 3);
-    blockT = `scale(${(0.7 + 0.3 * enter).toFixed(3)})`;
-  } else if (anim === "fade") {
-    blockOp = interpolate(f, [0, 8], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
-  } else if (anim === "impacto") {
-    const k = interpolate(f, [0, 5], [1.35, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp", easing: Easing.out(Easing.cubic) });
-    const amp = f < 9 ? 8 * (1 - f / 9) : 0;
-    blockOp = Math.min(1, (f + 1) / 2);
-    blockT = `translate(${(Math.sin(f * 2.7) * amp).toFixed(1)}px, ${(Math.cos(f * 2.1) * amp * 0.6).toFixed(1)}px) scale(${k.toFixed(3)})`;
-  }
-  const box = captionBox(look as CaptionLook | undefined, bottomPct, 72, blockT);
+  const lines = groupLines(
+    list.map((w) => ({ text: w.text, start: w.startMs / 1000, emph: Boolean(w.emphasized) })),
+    look?.perLine ?? PHRASE_DEFAULTS.perLine,
+  );
+  const blockStart = Math.min(ph.start, list[0].startMs / 1000);
+  const align = look?.align ?? "center";
+  const wordStyle = (li: number, wi: number): React.CSSProperties => {
+    const emph = lines[li][wi].emph;
+    const color = emph ? look?.emphColor ?? accent : look?.color ?? PHRASE_DEFAULTS.color;
+    return applyLook(
+      {
+        fontFamily: "'Poppins', sans-serif",
+        fontWeight: 900,
+        textTransform: "uppercase",
+        color,
+        textShadow: "0 6px 26px rgba(0,0,0,0.9)",
+      },
+      look,
+      { emph, glowColor: color, part },
+    );
+  };
   return (
     <div
       style={{
@@ -165,57 +167,24 @@ const PhraseCaptions: React.FC<{
         left: 72,
         right: 72,
         bottom: `${look?.y ?? bottomPct}%`,
-        display: "flex",
-        flexWrap: "wrap",
-        justifyContent: "center",
-        alignItems: "baseline",
-        gap: "6px 20px",
         pointerEvents: "none",
         zIndex: 56,
-        opacity: Math.min(blockOp, exit),
-        ...box,
-        // A escala da frase é o tamanho da fonte (look.scale), não um transform no bloco.
-        transform: blockT || undefined,
-        transformOrigin: "50% 100%",
+        fontSize: size,
+        lineHeight: 1.04,
+        textAlign: align === "justify" ? "center" : align,
       }}
     >
-      {list.map((w, i) => {
-        const emph = Boolean(w.emphasized);
-        let op = 1;
-        let t = "";
-        if (anim === "palavra") {
-          const wf = frame - Math.round((w.startMs / 1000) * fps);
-          const pop = spring({ frame: wf, fps, config: { damping: 13, stiffness: 220, mass: 0.6 } });
-          op = wf < 0 ? 0 : Math.min(1, (wf + 1) / 3);
-          t = `translateY(${((1 - pop) * 26).toFixed(1)}px) scale(${(0.72 + 0.28 * Math.min(1, pop)).toFixed(3)})`;
-        }
-        return (
-          <span
-            key={i}
-            style={{
-              display: "inline-block",
-              opacity: op,
-              transform: t || undefined,
-              transformOrigin: "50% 100%",
-              ...applyLook(
-                {
-                  fontFamily: "'Poppins', sans-serif",
-                  fontWeight: 900,
-                  fontSize: size,
-                  lineHeight: 1.04,
-                  textTransform: "uppercase",
-                  color: emph ? look?.emphColor ?? accent : look?.color ?? PHRASE_DEFAULTS.color,
-                  textShadow: "0 6px 26px rgba(0,0,0,0.9)",
-                },
-                look,
-                { emph, glowColor: emph ? look?.emphColor ?? accent : look?.color ?? "#FFFFFF", part },
-              ),
-            }}
-          >
-            {w.text}
-          </span>
-        );
-      })}
+      <MotionText
+        spec={spec}
+        t={tSec}
+        blockStart={blockStart}
+        blockEnd={ph.end + PHRASE_TAIL_SEC}
+        lines={lines}
+        align={align}
+        wordStyle={wordStyle}
+        wordGap="0.24em"
+        lineGap={Math.round(size * 0.06)}
+      />
     </div>
   );
 };

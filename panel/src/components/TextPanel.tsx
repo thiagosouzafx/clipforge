@@ -1,7 +1,7 @@
 import { isOut } from "../lib";
-import { AlignCenter, AlignLeft, AlignRight, ChevronDown, RotateCcw } from "lucide-react";
+import { AlignCenter, AlignLeft, AlignRight, ChevronDown, RotateCcw, TextAlignJustify } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { BlendMode, CaptionLook, Clip, FontInfo, HookLook, LookPatch, PhraseAnim, PhraseLook, TextLook, TextStyle, TextStylePatch } from "../api";
+import type { BlendMode, CaptionLook, Clip, FontInfo, HookLook, LookPatch, PhraseLook, TextLook, TextStyle, TextStylePatch } from "../api";
 import { cn } from "../lib";
 import { SAFE_AREA, HOOK_DEFAULTS, PHRASE_DEFAULTS } from "../../../remotion/shortform/textStyle";
 import { Button } from "./ui/button";
@@ -32,6 +32,8 @@ const HOOK_CAPS: Record<string, Caps> = {
 };
 
 const fam = (path: string) => `cfp-${path.replace(/[^a-zA-Z0-9]+/g, "-")}`;
+/** Família CSS de uma fonte de public/fonts já carregada no painel (para as prévias). */
+export const panelFontFamily = (path: string | undefined, fallback: string) => (path ? `'${fam(path)}', ${fallback}` : fallback);
 const loadedFonts = new Set<string>();
 
 /** Carrega as fontes de public/fonts no painel, para o nome aparecer na própria fonte. */
@@ -447,6 +449,8 @@ const ALIGN_OPTS = [
   { id: "center" as const, label: <AlignCenter className="size-3.5" />, title: "Centro" },
   { id: "right" as const, label: <AlignRight className="size-3.5" />, title: "Direita" },
 ];
+/** Hook e frase: também justificado (cada linha ocupa a largura do bloco). */
+const ALIGN_OPTS_J = [...ALIGN_OPTS, { id: "justify" as const, label: <TextAlignJustify className="size-3.5" />, title: "Justificado" }];
 
 function PillEditor({
   clip,
@@ -532,14 +536,6 @@ const PHRASE_CAPS: Caps = {
   def: { uppercase: true, shadow: true, stroke: 0, glow: false },
 };
 
-const PHRASE_ANIMS: { id: PhraseAnim; label: string; title: string }[] = [
-  { id: "palavra", label: "Palavra", title: "Cada palavra entra quando é dita, crescendo de baixo" },
-  { id: "subir", label: "Subir", title: "A frase inteira sobe junta" },
-  { id: "pop", label: "Pop", title: "A frase inteira aparece crescendo" },
-  { id: "fade", label: "Fade", title: "A frase inteira aparece em fade" },
-  { id: "impacto", label: "Impacto", title: "Entra grande e assenta com um tremor curto" },
-];
-
 /** Carrega a lista de fontes uma vez por sessão do painel. */
 let fontsCache: Promise<FontInfo[]> | null = null;
 function useFonts(): FontInfo[] {
@@ -568,7 +564,7 @@ function usePositioning(clipId: string, handlers: TextHandlers) {
   return [open, setOpen] as const;
 }
 
-const isLocked = (clip: Clip, busy: boolean) => busy || isOut(clip.status) || clip.status === "renderizado" || !clip.dressed;
+export const isLocked = (clip: Clip, busy: boolean) => busy || isOut(clip.status) || clip.status === "renderizado" || !clip.dressed;
 
 /** Aba Hook: tipografia, mesclagem, pill e posição do hook. */
 export function HookTextPanel({ clip, ts, busy, handlers }: { clip: Clip; ts: TextStyle; busy: boolean; handlers: TextHandlers }) {
@@ -607,7 +603,7 @@ export function HookTextPanel({ clip, ts, busy, handlers }: { clip: Clip; ts: Te
         <Slider label="Vertical" value={y} min={SAFE_AREA.topPct} max={66} step={0.5} fmt={(v) => `${Math.round(v)}%`}
           disabled={locked} onChange={(v) => setHook({ y: v }, false)} onCommit={() => setHook({}, true)} />
         <Row label="Alinhar">
-          <Segmented value={hook.align ?? "center"} disabled={locked} onChange={(v) => setHook({ align: v === "center" ? null : v })} options={ALIGN_OPTS} />
+          <Segmented value={hook.align ?? "center"} disabled={locked} onChange={(v) => setHook({ align: v === "center" ? null : v })} options={ALIGN_OPTS_J} />
         </Row>
         <Slider label="Largura" value={hook.maxWidth ?? HOOK_DEFAULTS.maxWidth} min={40} max={HOOK_DEFAULTS.maxWidth} step={1}
           fmt={(v) => `${v}%`} disabled={locked} onChange={(v) => setHook({ maxWidth: v }, false)} onCommit={() => setHook({}, true)} />
@@ -617,22 +613,9 @@ export function HookTextPanel({ clip, ts, busy, handlers }: { clip: Clip; ts: Te
           disabled={locked} onChange={(v) => setHook({ startSec: v || null }, false)} onCommit={() => setHook({}, true)} />
         <Slider label="Sai em" value={hook.endSec ?? 4.2} min={1} max={12} step={0.1} fmt={(v) => `${v.toFixed(1)} s`}
           disabled={locked} onChange={(v) => setHook({ endSec: v }, false)} onCommit={() => setHook({}, true)} />
-        <Row label="Entrada">
-          <Segmented
-            value={hook.anim ?? "subir"}
-            disabled={locked}
-            onChange={(v) => setHook({ anim: v === "subir" ? null : v })}
-            options={[
-              { id: "subir", label: "Subir" },
-              { id: "fade", label: "Fade" },
-              { id: "pop", label: "Pop" },
-              { id: "nenhuma", label: "Seco" },
-            ]}
-          />
-        </Row>
         <button
           disabled={locked}
-          onClick={() => setHook({ y: null, align: null, maxWidth: null, scale: null, startSec: null, endSec: null, anim: null })}
+          onClick={() => setHook({ y: null, align: null, maxWidth: null, scale: null, startSec: null, endSec: null })}
           className="flex items-center gap-1 text-[12px] text-muted hover:text-fg disabled:opacity-50"
         >
           <RotateCcw className="size-3" /> Posição padrão
@@ -731,10 +714,12 @@ export function PhraseTextPanel({ clip, ts, busy, handlers }: { clip: Clip; ts: 
         Selecione uma frase na transcrição e aperte <kbd className="rounded-[3px] border border-border px-1 text-fg">F</kbd>. Ela sai da
         legenda normal e entra maior, com o visual abaixo. Vale para todas as frases marcadas deste corte.
       </p>
-      <Row label="Animação">
-        <Segmented value={ph.anim ?? PHRASE_DEFAULTS.anim} options={PHRASE_ANIMS} disabled={locked}
-          onChange={(v) => setPh({ anim: v === PHRASE_DEFAULTS.anim ? null : v })} />
+      <Row label="Alinhar">
+        <Segmented value={ph.align ?? "center"} disabled={locked} onChange={(v) => setPh({ align: v === "center" ? null : v })} options={ALIGN_OPTS_J} />
       </Row>
+      <Slider label="Palavras/linha" value={ph.perLine ?? PHRASE_DEFAULTS.perLine} min={1} max={8} step={1}
+        fmt={(v) => String(v)} disabled={locked}
+        onChange={(v) => setPh({ perLine: v === PHRASE_DEFAULTS.perLine ? null : v }, false)} onCommit={() => setPh({}, true)} />
       <Slider label="Tamanho" value={ph.scale ?? PHRASE_DEFAULTS.scale} min={1} max={2.2} step={0.05}
         fmt={(v) => `${Math.round(v * 100)}%`} disabled={locked} onChange={(v) => setPh({ scale: v }, false)} onCommit={() => setPh({}, true)} />
       <Slider label="Altura" value={ph.y ?? ts.captions?.y ?? 25} min={SAFE_AREA.bottomPct - 8} max={80} step={0.5}
