@@ -451,7 +451,7 @@ export function App() {
   const waiting = clips.filter((c) => c.status === "aprovado").length;
 
   return (
-    <div className="grid h-full grid-cols-[260px_minmax(0,1fr)_380px] grid-rows-[40px_minmax(0,1fr)_auto]">
+    <div className="grid h-full grid-cols-[clamp(190px,15vw,260px)_minmax(0,1fr)_clamp(320px,25vw,380px)] grid-rows-[40px_minmax(0,1fr)_auto]">
       <header className="col-span-3 flex items-center justify-between border-b border-border bg-surface px-4">
         <div className="flex items-center gap-3">
           <span className="font-semibold text-fg">ClipForge</span>
@@ -466,7 +466,11 @@ export function App() {
 
       <BatchList batch={batch} selectedId={clip.id} onSelect={(c) => setSelectedId(c.id)} onRender={renderApproved} onRefresh={() => void load()} busy={busy} />
 
-      <main className="grid min-h-0 min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)_auto_minmax(150px,28%)] bg-bg">
+      {/* Centro: player (vertical, cresce com a altura) e transcrição lado a lado, com rolagem própria; a linha do
+          tempo fica na base, na largura toda. Em telas baixas nada some para fora da tela. */}
+      <main className="grid min-h-0 min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)_auto] bg-bg">
+        <div className="flex min-h-0 min-w-0" style={{ containerType: "size" }}>
+        <div className="flex min-h-0 shrink-0 justify-center" style={{ width: "min(calc((100cqh - 80px) * 0.5625 + 32px), 58cqw)", minWidth: 300 }}>
         <Player
           ref={player}
           props={props}
@@ -497,6 +501,20 @@ export function App() {
               : null
           }
         />
+        </div>
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col border-l border-border bg-surface">
+          <Transcript
+            words={words}
+            currentSec={currentSec}
+            busy={busy || finished || isOut(clip.status)}
+            onSeek={(t) => player.current?.seek(t)}
+            onAction={onTranscript}
+            hover={hover}
+            onHover={setHover}
+            zoomSegments={clip.zoom_segments ?? []}
+          />
+        </div>
+        </div>
         {words ? (
           <Timeline
             words={words}
@@ -513,18 +531,6 @@ export function App() {
         ) : (
           <div className="h-[98px] border-t border-border bg-surface" />
         )}
-        <div className="min-h-0 border-t border-border bg-surface">
-          <Transcript
-            words={words}
-            currentSec={currentSec}
-            busy={busy || finished || isOut(clip.status)}
-            onSeek={(t) => player.current?.seek(t)}
-            onAction={onTranscript}
-            hover={hover}
-            onHover={setHover}
-            zoomSegments={clip.zoom_segments ?? []}
-          />
-        </div>
       </main>
 
       <Inspector

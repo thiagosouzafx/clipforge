@@ -166,7 +166,7 @@ export function Transcript({ words, currentSec, busy, onSeek, onAction, hover, o
   }
 
   return (
-    <div className="flex min-h-0 flex-col">
+    <div className="flex h-full min-h-0 flex-col">
       <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border px-4 py-1.5">
         {selected.length ? (
           <>

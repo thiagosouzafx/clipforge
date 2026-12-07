@@ -6,7 +6,6 @@ import type { PlayerProps } from "../api";
 import { SAFE_AREA } from "../../../remotion/shortform/textStyle";
 import { fmtTime } from "../api";
 import { Button } from "./ui/button";
-import { Kbd } from "./ui/kbd";
 import { cn } from "../lib";
 
 const FPS = 30;
@@ -161,7 +160,7 @@ export const Player = forwardRef<
   const pct = total ? (frame / total) * 100 : 0;
 
   return (
-    <section className="flex min-h-0 min-w-0 flex-col items-center px-6 pt-4 pb-3">
+    <section className="flex min-h-0 w-full min-w-0 flex-col items-center px-4 pt-3 pb-3">
       <div className="relative flex min-h-0 w-full flex-1 items-center justify-center">
         <div className="relative aspect-[9/16] h-full max-h-full max-w-full overflow-hidden rounded-[6px] border border-border bg-black">
           {props ? (
@@ -247,12 +246,13 @@ export const Player = forwardRef<
         </div>
       </div>
 
-      <div className="mt-3 flex w-full max-w-[520px] items-center gap-3">
+      <div className="mt-3 flex w-full max-w-[520px] items-center gap-2">
         <Button
           variant="ghost"
           size="sm"
           className="w-7 px-0"
           aria-label={playing ? "Pausar" : "Tocar"}
+          title="Tocar/pausar (K) · J volta 5 s · L acelera"
           disabled={!props}
           onClick={() => player.current?.toggle()}
         >
@@ -278,11 +278,6 @@ export const Player = forwardRef<
           {fmtTime(frame / FPS)} <span className="text-muted">/ {fmtTime(total / FPS)}</span>
         </span>
         {rate !== 1 && <span className="text-[12px] text-accent tabular-nums">{rate}x</span>}
-        <span className="flex items-center gap-1 text-muted">
-          <Kbd>J</Kbd>
-          <Kbd>K</Kbd>
-          <Kbd>L</Kbd>
-        </span>
       </div>
       {!props && !loading && fallbackUrl && (
         <p className="mt-1 text-[12px] text-muted">Prévia antiga: este corte ainda não passou pelo dress.</p>

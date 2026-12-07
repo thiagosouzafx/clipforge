@@ -97,7 +97,11 @@ O inspector é dividido por objeto, uma aba de cada vez (a aba escolhida fica sa
   ênfases ou bordas) com confirmação inline que lista os aprovados que voltam para aprovação; "Salvar como padrão do projeto"
   grava o mesmo conjunto em `presets/<canal>.yaml` (bloco `panel:`).
 
-### Linha do tempo (entre o player e a transcrição)
+### Layout do centro
+- Player (vertical) e transcrição lado a lado; o player cresce com a altura da tela, a transcrição rola por dentro. A linha do tempo
+  fica na base, na largura toda. Colunas laterais encolhem em telas pequenas (cabe em 1366×768).
+
+### Linha do tempo (base do centro)
 - Cabeçalho: Fonte | Resultado, resumo ("4 silêncios · −6,0 s · 24,2 s finais"), "Cortar pausas ≥" + slider.
 - Fonte: trechos mantidos com waveform; silêncios removidos = hachura `silence` com a duração; cortes à mão = hachura `cut`;
   fora das bordas escurecido; bordas = alças âmbar arrastáveis com snap na palavra. Clique na lacuna restaura;
