@@ -75,6 +75,11 @@ def main(argv: list[str] | None = None) -> int:
         help="Parakeet: 'auto' usa CUDA se o build/GPU suportar (testado na carga), senão CPU.",
     )
     parser.add_argument(
+        "--second-listen",
+        action="store_true",
+        help="Parakeet: re-transcreve pausas curtas (comportamento antigo; tende a duplicar palavras e inventar inglês).",
+    )
+    parser.add_argument(
         "--compute-type",
         default="int8",
         help="Precisão aritmética do ctranslate2 (padrão: 'int8').",
@@ -206,6 +211,7 @@ def main(argv: list[str] | None = None) -> int:
     parakeet_cfg = ParakeetConfig(
         language=args.language or "pt",
         provider=args.provider,
+        second_listen=args.second_listen,
     )
 
     runner = IngestionJobRunner(

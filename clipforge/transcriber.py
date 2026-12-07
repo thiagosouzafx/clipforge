@@ -302,7 +302,9 @@ class ParakeetConfig:
     threads: int = 0
     chunk_target_s: float = 60.0
     chunk_ceiling_s: float = 600.0
-    second_listen: bool = True
+    # Segunda escuta: re-transcreve pausas curtas isoladas. Desligada por padrão (07/12/2026): num trecho real
+    # de culto ela só acrescentou palavras repetidas ("você Você.") e inglês inventado ("Yeah.", "Thank you.").
+    second_listen: bool = False
     provider: str = "auto"  # auto | cuda | cpu (auto = cuda se disponível, senão cpu)
 
     def to_dict(self) -> dict[str, Any]:
