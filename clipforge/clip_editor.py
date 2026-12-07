@@ -433,6 +433,57 @@ def save_clip(
     return {"ok": True, "clip_id": cid, "was_approved": was_approved}
 
 
+# --------------------------------------------------------------------------- reabrir corte renderizado
+
+def _keep_version(job: Path, clip: dict[str, Any]) -> list[str]:
+    """Copia o render atual (MP4 + capa) para entrega/versões anteriores/ como "NN - Título - versão K"."""
+    import shutil
+    from .delivery import delivery_filename
+    from .jobpaths import VERSIONS_DIR, delivery
+
+    src = Path(clip.get("render_path") or "")
+    if not src.is_file():
+        return []
+    folder = delivery(job) / VERSIONS_DIR
+    folder.mkdir(parents=True, exist_ok=True)
+    stem = Path(delivery_filename(clip)).stem
+    k = 1
+    while (folder / f"{stem} - versão {k}.mp4").exists():
+        k += 1
+    kept = []
+    for f, ext in ((src, ".mp4"), (src.with_suffix(".png"), ".png")):
+        if not f.is_file():
+            continue
+        target = folder / f"{stem} - versão {k}{ext}"
+        try:
+            import os
+            os.link(f, target)
+        except OSError:
+            shutil.copy2(f, target)
+        kept.append(target.name)
+    return kept
+
+
+def reopen_clip(job: Path, cid: str) -> dict[str, Any]:
+    """Destrava um corte renderizado para editar de novo: guarda o render atual em entrega/versões anteriores/ e
+    volta o corte para "editado" (precisa ser aprovado e renderizado de novo). Os ajustes ficam todos como estão."""
+    plan_path = _plan_path(job)
+    with _wait_lock(plan_path.with_suffix(".lock")):
+        plan = read_json(plan_path)
+        clip = _clip(plan, cid)
+        if clip.get("render_status") != "passed":
+            raise ValueError("Este corte não está renderizado: já dá para editar.")
+        kept = _keep_version(job, clip)
+        _invalidate_approval(clip)
+        Gatekeeper().validator.validate(plan)
+        write_json(plan_path, plan)
+    meta = load_meta(job, cid)
+    meta["edited_at"] = _now()
+    meta["edited_after_approval"] = True
+    save_meta(job, cid, meta)
+    return {"ok": True, "clip_id": cid, "kept": kept}
+
+
 # --------------------------------------------------------------------------- histórico (desfazer/refazer)
 
 HISTORY_CAP = 50
@@ -1073,10 +1124,17 @@ def visual_scope(job: Path, cid: str) -> dict[str, Any]:
 def apply_visual_all(job: Path, cid: str) -> dict[str, Any]:
     plan = read_json(_plan_path(job))
     src = _visual_of(_clip(plan, cid))
+    return {"ok": True, "applied": apply_visual(job, src, [item["id"] for item in visual_scope(job, cid)["change"]])}
+
+
+def apply_visual(job: Path, src: dict[str, Any], targets: list[str]) -> list[str]:
+    """Aplica um visual (formato de _visual_of) aos cortes indicados; a imagem da capa de cada um fica como está."""
     sf = src["style"]
     done = []
-    for item in visual_scope(job, cid)["change"]:
-        c = _clip(read_json(_plan_path(job)), item["id"])
+    for target in targets:
+        c = _clip(read_json(_plan_path(job)), target)
+        if _visual_of(c) == src:
+            continue
         pres_c = c.get("presentation") or {}
         ts_c = json.loads(json.dumps(src["textStyle"]))
         own_img = {k: v for k, v in ((pres_c.get("textStyle") or {}).get("cover") or {}).items() if k in COVER_IMG_KEYS}
@@ -1097,9 +1155,9 @@ def apply_visual_all(job: Path, cid: str) -> dict[str, Any]:
             if sf.get("headline") != "none":
                 hook["model"] = SHORTFORM_TO_HOOK_MODEL.get(sf["headline"], hook.get("model", "editorial"))
             pres["openingHook"] = hook
-        save_clip(job, item["id"], presentation=pres)
-        done.append(item["id"])
-    return {"ok": True, "applied": done}
+        save_clip(job, target, presentation=pres)
+        done.append(target)
+    return done
 
 
 def save_project_default(job: Path, cid: str) -> Path:

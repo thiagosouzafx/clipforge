@@ -21,6 +21,8 @@ from pathlib import Path
 
 WORK = "_trabalho"
 DELIVERY = "entrega"
+# Dentro de entrega/: cópias dos renders de cortes reabertos para edição (a entrega nova não mexe nelas).
+VERSIONS_DIR = "versões anteriores"
 ROOT = Path(__file__).resolve().parent.parent
 
 

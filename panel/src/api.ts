@@ -290,6 +290,20 @@ export interface Batch {
   render: RenderStatus | null;
 }
 
+export interface SettingsInspect {
+  job: string;
+  exported_at: string | null;
+  same_source: boolean;
+  preset: string | null;
+  visual: boolean;
+  clips_in_code: number;
+  clips: { from: string; id: string; title: string; state: "muda" | "igual" | "renderizado" | "nao_preparado" }[];
+  change: number;
+  rendered: number;
+  fonts: string[];
+  new_fonts: string[];
+}
+
 async function call<T>(path: string, body?: unknown): Promise<T> {
   const res = await fetch(path, body === undefined ? undefined : {
     method: "POST",
@@ -319,6 +333,17 @@ export const api = {
   visualScope: (id: string) =>
     call<{ change: { id: string; title: string }[]; approved: string[] }>(`/api/visual-scope/${encodeURIComponent(id)}`),
   fonts: () => call<{ fonts: FontInfo[] }>("/api/fonts"),
+  settingsExport: () =>
+    call<{ code: string; chars: number; summary: { job: string; preset: string; visual: boolean; clips: number; fonts: string[] } }>(
+      "/api/settings-export",
+      {},
+    ),
+  settingsInspect: (code: string) => call<SettingsInspect>("/api/settings-inspect", { code }),
+  settingsImport: (code: string, opts: { visual: boolean; clips: boolean; visual_all: boolean }) =>
+    call<{ ok: boolean; fonts: string[]; preset: string | null; clips: string[]; visual_all: string[]; skipped_rendered: number }>(
+      "/api/settings-import",
+      { code, ...opts },
+    ),
   edit: (action: string, id: string, body: Record<string, unknown> = {}) =>
     call<EditResult>(`/api/clip/${action}`, { id, ...body }),
 };

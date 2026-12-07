@@ -1,6 +1,6 @@
 import { isOut } from "./lib";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowUpRight, ChevronLeft, ChevronRight } from "lucide-react";
+import { ArrowLeftRight, ArrowUpRight, ChevronLeft, ChevronRight, LockOpen } from "lucide-react";
 import {
   api,
   mergePatch,
@@ -21,6 +21,7 @@ import { Player, type PlayerHandle, type PositionGuide } from "./components/Play
 import { CAPTION_DEFAULT_Y, captionHeightPct, hookHeightPct, type Positioning, type TextHandlers } from "./components/TextPanel";
 import { Timeline, type Span } from "./components/Timeline";
 import { HOOK_DEFAULTS, PHRASE_DEFAULTS } from "../../remotion/shortform/textStyle";
+import { SettingsTransfer } from "./components/SettingsTransfer";
 import { Transcript, type TranscriptAction } from "./components/Transcript";
 import type { ZoomHandlers } from "./components/ZoomPanel";
 import { Button } from "./components/ui/button";
@@ -42,6 +43,9 @@ export function App() {
   const [coverView, setCoverView] = useState(false);
   const [message, setMessage] = useState<{ text: string; error?: boolean } | null>(null);
   const [noteOpen, setNoteOpen] = useState(false);
+  const [transferOpen, setTransferOpen] = useState(false);
+  // Muda depois de uma importação: recarrega props, palavras e tipografia do corte aberto.
+  const [reloadKey, setReloadKey] = useState(0);
   const [note, setNote] = useState("");
   const player = useRef<PlayerHandle>(null);
   const getFrame = useCallback(() => player.current?.frame() ?? 0, []);
@@ -108,7 +112,7 @@ export function App() {
     return () => {
       alive = false;
     };
-  }, [selectedId]);
+  }, [selectedId, reloadKey]);
 
   // Tempo atual do player, para destacar a palavra falada.
   useEffect(() => {
@@ -189,7 +193,7 @@ export function App() {
     setTs(tsRef.current);
     setPositioning(null);
     setPicking(false);
-  }, [clip?.id, flushText]);
+  }, [clip?.id, flushText, reloadKey]);
 
   const textHandlers: TextHandlers = {
     onText: (patch, commit = true) => {
@@ -347,6 +351,20 @@ export function App() {
 
   const renderApproved = () => void run(() => api.renderApproved(), "Render dos aprovados iniciado.");
 
+  /** Destrava um corte renderizado: o render atual vai para entrega/versões anteriores e o corte volta a editar. */
+  const reopen = () => {
+    if (!clip || busy || clip.status !== "renderizado") return;
+    edit("reopen", {}, `${clip.title}: reaberto para editar. A versão renderizada ficou em entrega › versões anteriores.`);
+  };
+
+  const imported = async (msg: string) => {
+    setTransferOpen(false);
+    tsClip.current = null;
+    await load();
+    setReloadKey((k) => k + 1);
+    setMessage({ text: msg });
+  };
+
   const openLegacy = async () => {
     if (clip) await api.selectClip(clip.id).catch(() => undefined);
     window.open("/legacy", "_blank");
@@ -458,10 +476,20 @@ export function App() {
           <span className="text-muted">Revisão</span>
           <span className="text-muted tabular-nums">{batch.job}</span>
         </div>
-        <button onClick={openLegacy} className="flex items-center gap-1 text-[12px] text-muted hover:text-fg">
-          Editor antigo
-          <ArrowUpRight className="size-3.5" />
-        </button>
+        <div className="flex items-center gap-4">
+          <button
+            onClick={() => setTransferOpen(true)}
+            title="Levar todos os ajustes para outro computador: copiar e colar um código"
+            className="flex items-center gap-1.5 text-[12px] text-muted hover:text-fg"
+          >
+            <ArrowLeftRight className="size-3.5" />
+            Exportar / importar ajustes
+          </button>
+          <button onClick={openLegacy} className="flex items-center gap-1 text-[12px] text-muted hover:text-fg">
+            Editor antigo
+            <ArrowUpRight className="size-3.5" />
+          </button>
+        </div>
       </header>
 
       <BatchList batch={batch} selectedId={clip.id} onSelect={(c) => setSelectedId(c.id)} onRender={renderApproved} onRefresh={() => void load()} busy={busy} />
@@ -599,9 +627,20 @@ export function App() {
             <Button disabled={busy || finished || isOut(clip.status)} onClick={() => setNoteOpen(true)}>
               Pedir ajuste à IA <Kbd>N</Kbd>
             </Button>
-            <Button variant="primary" disabled={busy || finished || isOut(clip.status)} onClick={approve}>
-              {clip.status === "aprovado" ? "Aprovado · próximo" : "Aprovar e próximo"} <Kbd>A</Kbd>
-            </Button>
+            {finished ? (
+              <Button
+                variant="primary"
+                disabled={busy || Boolean(rendering)}
+                onClick={reopen}
+                title="Volta o corte para edição. O vídeo já renderizado fica guardado em entrega › versões anteriores."
+              >
+                <LockOpen className="size-4" /> Reabrir para editar
+              </Button>
+            ) : (
+              <Button variant="primary" disabled={busy || isOut(clip.status)} onClick={approve}>
+                {clip.status === "aprovado" ? "Aprovado · próximo" : "Aprovar e próximo"} <Kbd>A</Kbd>
+              </Button>
+            )}
             <div className="mx-1 h-6 w-px bg-border" />
             <Button disabled={!waiting || busy || Boolean(rendering)} onClick={renderApproved}>
               {rendering ? `Renderizando ${batch.render?.done ?? 0}/${batch.render?.total ?? 0}` : `Renderizar aprovados${waiting ? ` (${waiting})` : ""}`}
@@ -609,6 +648,7 @@ export function App() {
           </div>
         </div>
       </footer>
+      <SettingsTransfer open={transferOpen} onClose={() => setTransferOpen(false)} onImported={(m) => void imported(m)} />
     </div>
   );
 }

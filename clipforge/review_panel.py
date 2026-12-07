@@ -1187,6 +1187,10 @@ class ReviewPanelHandler(BaseHTTPRequestHandler):
         elif action == "gap":
             res = ce.trim_gap(job, cid, float(payload["start"]), float(payload["end"]),
                               float(payload["new_start"]), float(payload["new_end"]))
+        elif action == "reopen":
+            if self.renderer.status().get("running"):
+                raise ValueError("Há um render rodando. Espere terminar ou cancele antes de reabrir um corte.")
+            res = ce.reopen_clip(job, cid)
         elif action == "visual-default":
             res = {"ok": True, "preset": str(ce.save_project_default(job, cid))}
         else:
@@ -1210,6 +1214,21 @@ class ReviewPanelHandler(BaseHTTPRequestHandler):
                 return
             if path == "/api/render-approved":
                 self._send_json(200, self.renderer.start())
+                return
+            if path in ("/api/settings-export", "/api/settings-inspect", "/api/settings-import"):
+                from . import settings_transfer as st
+                job = self.service.job_dir
+                if path == "/api/settings-export":
+                    self._send_json(200, st.export_settings(job))
+                elif path == "/api/settings-inspect":
+                    self._send_json(200, st.inspect_settings(job, str(payload.get("code") or "")))
+                else:
+                    if self.renderer.status().get("running"):
+                        self._send_json(409, {"error": "Há um render rodando. Espere terminar para importar."})
+                        return
+                    self._send_json(200, st.import_settings(
+                        job, str(payload.get("code") or ""), visual=bool(payload.get("visual", True)),
+                        clips=bool(payload.get("clips", True)), visual_all=bool(payload.get("visual_all"))))
                 return
             if path == "/api/clean":
                 if self.renderer.status().get("running"):

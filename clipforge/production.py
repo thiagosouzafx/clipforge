@@ -241,6 +241,8 @@ def archive_delivery(dest: Path, old: Path) -> None:
         return
     old.mkdir(parents=True, exist_ok=True)
     for item in list(dest.iterdir()):
+        if item.name == jobpaths.VERSIONS_DIR:
+            continue  # versões guardadas ao reabrir um corte ficam na entrega
         try:
             shutil.move(str(item), str(old / item.name))
         except OSError:
