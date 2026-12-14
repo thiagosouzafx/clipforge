@@ -27,7 +27,8 @@ from .finishing import (
 from .gatekeeper import Gatekeeper, calculate_approval_snapshot
 from .matting import load_matting_overlays
 from .publication import plan_publication, write_publication
-from .hardware import (calibrate, calibrated_concurrency, master_video_args, profile as hardware_profile,
+from .hardware import (calibrate, calibrated_concurrency, encoder_args, master_gpu_ffmpeg, master_video_args,
+                       profile as hardware_profile,
                        export_signature, remotion_flags, remotion_quality_flags, summary as hardware_summary)
 from .joins import joins_of, video_ranges
 from .runtime import digest, file_identity, file_sha256, operation_lock, read_json, write_json
@@ -256,6 +257,34 @@ def logged_run(command, workspace, log):
     if result.returncode:
         tail = Path(log).read_text(encoding="utf-8", errors="replace")[-6000:]
         raise ValueError(f"{friendly_failure(tail)} (log: {log})")
+
+
+def master_run(head, color_flags, master, workspace, log):
+    """Gera o master. head = entradas, filtros e mapas do ffmpeg; o encoder vem do perfil de hardware.
+
+    Com NVENC só no ffmpeg do Remotion (que não tem os filtros), o ffmpeg do sistema decodifica e filtra e entrega
+    quadros crus a ele por um pipe. Se falhar, codifica na CPU como antes.
+    """
+    tail = [*color_flags, "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(master)]
+    gpu_ffmpeg = master_gpu_ffmpeg(workspace)
+    if gpu_ffmpeg:
+        feed = [*head, "-c:v", "rawvideo", "-pix_fmt", "yuv420p", "-c:a", "pcm_s16le", "-f", "matroska", "-"]
+        encode = [gpu_ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-f", "matroska", "-i", "-",
+                  *encoder_args("h264_nvenc", "master"), *tail]
+        with Path(log).open("a", encoding="utf-8") as output:
+            print("[hardware] master na GPU (NVENC)", file=output)
+            output.flush()
+            source = subprocess.Popen(feed, cwd=workspace, stdout=subprocess.PIPE, stderr=output)
+            try:
+                code = subprocess.run(encode, cwd=workspace, stdin=source.stdout, stdout=output,
+                                      stderr=subprocess.STDOUT).returncode
+            finally:
+                source.stdout.close()
+                source_code = source.wait()
+            if not code and not source_code:
+                return
+            print("[hardware] master na GPU falhou; refazendo na CPU", file=output)
+    logged_run([*head, *master_video_args(workspace), *tail], workspace, log)
 
 
 def material(workspace, item):
@@ -821,12 +850,11 @@ def run_batch(plan_path, spec_path, workspace, execute=False, bind=False, browse
             try:
                 if not (master.is_file() and previous.get("key") == key and previous.get("master_sha256") == file_sha256(master)):
                     if len(t_map["slices"]) == 1:
-                        logged_run(
+                        master_run(
                             ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", str(start),
                              "-i", str(source), "-t", str(duration), "-map", "0:v:0", "-map", "0:a:0",
-                             "-vf", vf_master, *master_video_args(workspace),
-                             *color_flags, "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(master)],
-                            workspace, log,
+                             "-vf", vf_master],
+                            color_flags, master, workspace, log,
                         )
                     else:
                         inputs = []
@@ -847,12 +875,10 @@ def run_batch(plan_path, spec_path, workspace, execute=False, bind=False, browse
                         cat_v = "".join(f"[v{i}]" for i in range(len(t_map["slices"]))) + f"concat=n={len(t_map['slices'])}:v=1:a=0,fps=30,{bt709_setparams}[vout]"
                         cat_a = "".join(f"[a{i}]" for i in range(len(t_map["slices"]))) + f"concat=n={len(t_map['slices'])}:v=0:a=1[aout]"
                         fc = ";".join([*v_parts, *a_parts, cat_v, cat_a])
-                        logged_run(
+                        master_run(
                             ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *inputs,
-                             "-filter_complex", fc, "-map", "[vout]", "-map", "[aout]",
-                             *master_video_args(workspace),
-                             *color_flags, "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(master)],
-                            workspace, log,
+                             "-filter_complex", fc, "-map", "[vout]", "-map", "[aout]"],
+                            color_flags, master, workspace, log,
                         )
                 validate_video(master, duration, 1920, 1080)
                 if progress:

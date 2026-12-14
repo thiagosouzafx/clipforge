@@ -51,38 +51,98 @@ text:
 panel:
   style:
     edit: limpa
-    headline: misto
+    headline: realce
     captions: karaoke
     accent: '#ff7713'
     elements:
       tracking: true
       zoomAuto: true
-      zoomCuts: true
+      zoomCuts: false
       flashCut: false
       musicAI: false
   text:
-    captions:
-      font: ivpcast/Widescreen-Ex-Black.ttf
-      shadow: false
-      y: 40.5
-      uppercase: true
-      stroke: 0
-      emphColor: '#478eff'
-      maxWidth: 60
-      wordsPerLine: 1
-      scale: 0.8
     hook:
       font: Widescreen-Ex-SemiBold.ttf
       shadow: false
       glow: false
       uppercase: true
       y: 38
-      scale: 0.85
-      maxWidth: 74
-      align: left
+      scale: 1.1
+      maxWidth: 88
       emphColor: '#0aadff'
       labelFont: Widescreen-Ex-SemiBold.ttf
       startSec: 0.6
       labelShow: false
       emphFont: ivpcast/Widescreen-Ex-Black.ttf
-  label: PR. RODRIGO FARIAS
+      emphBlend: difference
+      blend: difference
+      align: left
+      motion:
+        preset: subida
+        unit: palavra
+        sync: ritmo
+        in:
+          dur: 200
+          stagger: 60
+          curve: inout
+          state:
+            y: 38.0
+            opacity: 0
+        out:
+          dur: 420
+          stagger: 0
+          curve: suave
+          state:
+            opacity: 0
+            y: -12.0
+    captions:
+      font: Widescreen-Ex-SemiBold.ttf
+      shadow: false
+      y: 40.5
+      uppercase: true
+      stroke: 0
+      emphColor: '#FFFFFF'
+      maxWidth: 86
+      scale: 0.75
+      emphFont: ivpcast/Widescreen-Ex-Black.ttf
+      emphBlend: difference
+    phrase:
+      font: Widescreen-Ex-SemiBold.ttf
+      emphFont: ivpcast/Widescreen-Ex-Black.ttf
+      scale: 1.3
+      y: 44.5
+      emphBlend: difference
+      emphColor: '#ffffff'
+      blend: difference
+      motion:
+        preset: lateral
+        unit: palavra
+        sync: fala
+        in:
+          dur: 240
+          stagger: 205
+          curve: inout
+          state:
+            x: -70.0
+            opacity: 0
+        out:
+          dur: 300
+          stagger: 40
+          curve: suave
+          state:
+            x: 40.0
+            opacity: 0
+      align: left
+  label: ''
+  zoom:
+    anchor: face
+    intensity: 10
+    curve: suave
+    effect: empurrao
+    inMs: 250
+    easing: suave
+    alternate: true
+    mode: marked
+  joins:
+    mode: j
+    ms: 320

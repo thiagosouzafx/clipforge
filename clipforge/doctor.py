@@ -89,6 +89,23 @@ def checks() -> list[dict]:
         add("Perfil de hardware", False, str(err)[:80], "python install.py")
     skill = Path.home() / ".claude" / "skills" / "clipforge" / "SKILL.md"
     add("Skill instalada (Claude Code)", skill.is_file(), str(skill), "python install.py --skill-only", optional=True)
+    if WIN:
+        cursor_bases = [Path.home() / "AppData" / "Local" / "Cursor" / "AgentStores" / "cursor_agent_stores"]
+    elif MAC:
+        cursor_bases = [Path.home() / "Library" / "Application Support" / "Cursor" / "AgentStores" / "cursor_agent_stores"]
+    else:
+        cursor_bases = [Path.home() / ".config" / "Cursor" / "AgentStores" / "cursor_agent_stores"]
+    cursor_skill = None
+    for base in cursor_bases:
+        if not base.is_dir():
+            continue
+        for child in sorted(base.iterdir()):
+            candidate = child / "files" / "skills" / "clipforge" / "SKILL.md"
+            if child.is_dir() and child.name.startswith("u") and candidate.is_file():
+                cursor_skill = candidate
+                break
+    add("Skill instalada (Cursor)", cursor_skill is not None, str(cursor_skill or ""),
+        "python install.py --skill-only", optional=True)
     return out
 
 

@@ -64,6 +64,7 @@ Para cada item de `subagents`:
    Não resuma, não acrescente. (O subagente não precisa abrir esse arquivo: ele recebe o texto.)
 2. Claude Code: ferramenta Agent com `subagent_type: "clipforge-curator"`.
    Codex: peça um subagente do tipo `clipforge-curator` (um por item; vários itens = em paralelo) com esse texto.
+   Cursor: ferramenta Task com `subagent_type: "clipforge-curator"` (um por item; vários itens = em paralelo).
    Antigravity e outros: um subagente/thread novo, sem o histórico desta conversa, no modelo mais barato disponível.
    Sem subagentes: faça você mesmo, um papel por vez. Antes de cada papel, esqueça o que outros papéis
    responderam: use só o texto do prompt daquele papel.

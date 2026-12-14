@@ -1,3 +1,4 @@
+import { FramingBar } from "./components/FramingBar";
 import { isOut } from "./lib";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeftRight, ArrowUpRight, ChevronLeft, ChevronRight, LockOpen } from "lucide-react";
@@ -498,7 +499,8 @@ export function App() {
           tempo fica na base, na largura toda. Em telas baixas nada some para fora da tela. */}
       <main className="grid min-h-0 min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)_auto] bg-bg">
         <div className="flex min-h-0 min-w-0" style={{ containerType: "size" }}>
-        <div className="flex min-h-0 shrink-0 justify-center" style={{ width: "min(calc((100cqh - 80px) * 0.5625 + 32px), 58cqw)", minWidth: 300 }}>
+        <div className="flex min-h-0 shrink-0 flex-col" style={{ width: "min(calc((100cqh - 116px) * 0.5625 + 32px), 58cqw)", minWidth: 300 }}>
+        <div className="flex min-h-0 flex-1 justify-center">
         <Player
           ref={player}
           props={props}
@@ -527,6 +529,19 @@ export function App() {
                   },
                 }
               : null
+          }
+        />
+        </div>
+        <FramingBar
+          disabled={busy || finished || isOut(clip.status) || !clip.dressed}
+          onPick={(side, fromHere) =>
+            edit(
+              "framing",
+              { side, at: fromHere ? (player.current?.frame() ?? 0) / 30 : null },
+              side === "auto"
+                ? "Enquadramento automático."
+                : `Fixado em quem está à ${side === "left" ? "esquerda" : "direita"}${fromHere ? " daqui em diante" : " no corte todo"}.`,
+            )
           }
         />
         </div>

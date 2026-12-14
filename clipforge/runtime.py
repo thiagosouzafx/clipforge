@@ -4,6 +4,7 @@ from contextlib import contextmanager
 import hashlib
 import json
 import os
+import time
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -39,7 +40,15 @@ def write_json(path, value):
             json.dump(value, output, ensure_ascii=False, indent=2)
             output.write("\n")
             output.close()
-            temporary.replace(path)
+            # Windows: o painel/antivírus pode estar com o destino aberto por instantes (WinError 5/32).
+            for attempt in range(40):
+                try:
+                    temporary.replace(path)
+                    break
+                except PermissionError:
+                    if attempt == 39:
+                        raise
+                    time.sleep(0.05 * min(attempt + 1, 10))
         finally:
             output.close()
             temporary.unlink(missing_ok=True)

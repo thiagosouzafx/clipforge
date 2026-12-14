@@ -557,6 +557,25 @@ def _silence_split_pieces(
     return [(a, b) for a, b in zip(points, points[1:]) if b > a]
 
 
+# O Parakeet v3 não aceita fixar o idioma (ele detecta sozinho) e, em hesitações e trechos curtos, escreve em inglês.
+# Estes nunca são fala em português e saem sempre. "um", "ah" e "é" são palavras daqui: não entram.
+_ALWAYS_NOISE = re.compile(r"(u+h+|uhm+|umm+|hm+|mm+|mhm+|mm-?hmm+|uh-?huh|yeah|yep|okay)")
+# Só saem quando surgem na segunda escuta (lacunas curtas sem contexto), onde o inglês é invenção.
+_GAP_NOISE = frozenset("oh yes so and the you i it is that well know like right".split())
+
+
+def _drop_noise(words: list[dict[str, Any]], extra: frozenset[str] = frozenset()) -> list[dict[str, Any]]:
+    """Remove grunhidos/inglês espúrio, preservando a pontuação de fim de frase na palavra anterior."""
+    kept: list[dict[str, Any]] = []
+    for w in words:
+        bare = w["text"].strip(" .,!?…\"'-").lower()
+        if not (_ALWAYS_NOISE.fullmatch(bare) or bare in extra):
+            kept.append(w)
+        elif kept and w["text"][-1] in ".!?" and kept[-1]["text"][-1] not in ".!?":
+            kept[-1] = {**kept[-1], "text": kept[-1]["text"].rstrip(",") + w["text"][-1]}
+    return kept
+
+
 class ParakeetTranscriber:
     """Transcritor local Parakeet TDT 0.6B v3 INT8 (sherpa-onnx) com cortes em silêncio e second listen."""
 
@@ -698,11 +717,12 @@ class ParakeetTranscriber:
         if self.config.second_listen:
             for ga, gb in self._voiced_gaps(words, pcm, sr):
                 tk, ins = self._decode_span(rec, pcm, sr, max(0.0, ga - 0.15), min(duration, gb + 0.15))
-                rec_words = self._build_words(tk, ins)
+                rec_words = _drop_noise(self._build_words(tk, ins), _GAP_NOISE)
                 inside = [w for w in rec_words if ga < (w["start"] + w["end"]) / 2.0 < gb]
                 if inside:
                     words = sorted(words + inside, key=lambda x: (x["start"], x["end"]))
 
+        words = _drop_noise(words)
         offset = mapping.time_offset_seconds if mapping else 0.0
         segments: list[SegmentTimestamp] = []
         run: list[dict[str, Any]] = []

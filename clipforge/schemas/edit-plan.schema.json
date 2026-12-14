@@ -991,6 +991,18 @@
                 }
               }
             },
+            "framingLocks": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["from", "side"],
+                "properties": {
+                  "from": {"type": "number", "minimum": 0},
+                  "side": {"enum": ["left", "right", "auto"]}
+                }
+              }
+            },
             "joins": {
               "type": "object",
               "additionalProperties": false,
