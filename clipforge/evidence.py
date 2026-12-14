@@ -318,6 +318,7 @@ def main():
     window.add_argument("--start", required=True, type=float)
     window.add_argument("--end", required=True, type=float)
     window.add_argument("--words", action="store_true")
+    window.add_argument("--tag", help="quem está lendo (ex.: A-parte2): registra o trecho em curadoria/leituras.jsonl")
     find = commands.add_parser("find")
     find.add_argument("--transcript", required=True, type=Path)
     find.add_argument("--phrase", required=True)
@@ -396,6 +397,9 @@ def main():
             result = {"matches": find_phrase(read_json(args.transcript), args.phrase, args.start, args.end)}
         else:
             result = {"segments": query(read_json(args.transcript), args.start, args.end, args.words)}
+            if args.tag:
+                from .descoberta import log_read
+                log_read(args.transcript, args.tag, args.start, args.end)
         print(json.dumps(result, ensure_ascii=False))
     except (ValueError, OSError, KeyError, ValidationError) as error:
         print(json.dumps({"status": "failed", "error": getattr(error, "message", str(error))[:1800]}, ensure_ascii=False), file=sys.stderr)

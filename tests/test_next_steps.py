@@ -38,17 +38,26 @@ def test_next_walks_curation_with_ready_prompts(tmp_path):
     assert curate.briefing(job, b)["ok"]
 
     out = nxt.instructions(nxt.detect(job), job)
-    assert out["step"] == "A + autores" and len(out["subagents"]) == 4
+    assert out["step"] == "A" and len(out["subagents"]) == 1
     prompt_a = Path(out["subagents"][0]["prompt"]).read_text(encoding="utf-8")
     assert "${" not in prompt_a and "evidence window --transcript" in prompt_a and "reels" in prompt_a
     cur = Path(out["subagents"][0]["salvar_resposta_em"]).parent
-    (cur / "A.json").write_text('Segue:\n```json\n[{"title": "Esperança que volta", "start": 10.0, "end": 60.0, '
+    (cur / "A-parte1.json").write_text('Segue:\n```json\n[{"title": "Esperança que volta", "start": 10.0, "end": 60.0, '
                                 '"central_idea": "esperança"}]\n```', encoding="utf-8")
     (cur / "autor-narrador.json").write_text('[{"title": "O machado flutua", "start": 100.0, "end": 150.0, '
                                              '"central_idea": "obediência"}]', encoding="utf-8")
-    res = curate.init(job, curate.load_candidates([cur / "A.json", cur / "autor-narrador.json"]), snap=False)
-    assert res["ok"], res
-    a_id, n_id = res["created"]
+    for v in ("reporter", "provocador"):
+        (cur / f"autor-{v}.json").write_text("[]", encoding="utf-8")
+    (cur / "A-parte1-extra.json").write_text("[]", encoding="utf-8")
+    ids = []
+    for name, files in (("A", ["A-parte1"]), ("A extra", ["A-parte1-extra"]),
+                        ("autores", ["autor-reporter", "autor-narrador", "autor-provocador"])):
+        out = nxt.instructions(nxt.detect(job), job)
+        assert out["step"] == name
+        res = curate.init_files(job, [cur / f"{f}.json" for f in files], snap=False)
+        assert res["ok"], res
+        ids += res["created"]
+    a_id, n_id = ids
     plan = json.loads((job / "edit-plan.json").read_text(encoding="utf-8"))
     assert plan["clips"][1]["highlight"]["voice"] == "narrador"
     assert plan["clips"][0]["reviews"][0]["reviewer_id"] != plan["clips"][1]["reviews"][0]["reviewer_id"]

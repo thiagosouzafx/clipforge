@@ -75,7 +75,9 @@ def detect(job: Path) -> dict:
         return {"phase": "triage", "auto": True}
     plan = load_plan(job)
     clips = [c for c in (plan or {}).get("clips", []) if c.get("status") != "withdrawn"]
-    if not clips:
+    from clipforge import descoberta
+
+    if not clips or descoberta.step(job):
         return {"phase": "curate", "auto": False, "who": "llm"}
     pending_cur = [c["id"] for c in clips if c.get("curation_status") != "passed"]
     if pending_cur:
@@ -98,7 +100,7 @@ def detect(job: Path) -> dict:
 
 
 def _publication_errors(clip: dict) -> list[str]:
-    """social_copy é saída obrigatória da curadoria: 2 parágrafos de 25-30 palavras, CTA literal no fim."""
+    """social_copy é saída obrigatória da curadoria: 2 parágrafos de 25-30 palavras (aceita 23-32), CTA literal no fim."""
     from clipforge.publication import publication_blocks
 
     if not clip.get("social_copy"):
@@ -206,67 +208,109 @@ def review_step(job: Path, clips: list[dict]) -> tuple[str, list[dict], dict]:
     return "criativo", need, {k: v for k, v in notes.items() if v}
 
 
+PARALLEL = ("Dispare um subagente por item de 'subagents', todos em paralelo (se a ferramenta limitar quantos rodam juntos, "
+            "vá em grupos; sem subagentes, faça um item por vez). O prompt é o CONTEÚDO do arquivo 'prompt' (leia e passe "
+            "inteiro) e o modelo é o de 'modelo' (ver \"Subagentes\" na skill; Claude Code: subagent_type "
+            "clipforge-curator). Salve cada resposta, sem mudar nada, em 'salvar_resposta_em'. ")
+
+
+def _tasks(tasks: list[dict], role: str, job: Path) -> list[dict]:
+    from clipforge import modelos, prompts
+
+    chosen = modelos.resolve(prompts.briefing(job))[role]
+    return [{**t, "modelo": chosen} for t in tasks]
+
+
+def _files(flag: str, tasks: list[dict]) -> str:
+    from clipforge.jobpaths import arg
+
+    return " ".join(f"{flag} {arg(t['salvar_resposta_em'])}" for t in tasks)
+
+
+def curate_instructions(job: Path, cf: str, j: str, again: str) -> dict:
+    """Descoberta: um A por parte → rodada extra das partes fracas → autores de destaque."""
+    from clipforge import descoberta, prompts
+
+    state = descoberta.ensure(job, prompts.briefing(job))
+    current = descoberta.step(job, state)
+    if current is None:
+        return {"step": "sem cortes",
+                "do": "Não há nenhum corte ativo e a busca já terminou. Conte isso ao usuário e pergunte como ele quer seguir."}
+    name, items = current
+    if name == "A":
+        tasks = prompts.discovery(job, items, len(state["partes"]))
+        why = f"O vídeo foi dividido em {len(state['partes'])} parte(s); cada uma tem o seu curador A. "
+    elif name == "A extra":
+        tasks = prompts.discovery_extra(job, state, items)
+        why = "Estas partes ficaram abaixo do mínimo de cortes ou pouco lidas: cada uma ganha UMA rodada extra. "
+    else:
+        tasks = prompts.authors(job, items)
+        why = "Os cortes já foram escolhidos; agora os autores de destaque procuram outros momentos. "
+    return {
+        "step": name,
+        "do": why + PARALLEL + "Quando todos terminarem, rode 'then'. Se 'then' der erro num item, peça a correção ao "
+              "subagente que o fez, salve por cima e rode de novo (repetir não duplica cortes). Depois rode 'next'.",
+        "subagents": _tasks(tasks, "autores" if name == "autores" else "descoberta", job),
+        "then": f"{cf} curate init --job-dir {j} {_files('--candidates', tasks)}",
+        "next": again,
+    }
+
+
 def instructions(state: dict, job: Path) -> dict:
-    from clipforge import prompts
-    from clipforge.jobpaths import delivery, launcher
+    from clipforge import descoberta, modelos, prompts
+    from clipforge.jobpaths import arg, delivery, launcher
 
     cf = launcher()
-    j = job.as_posix()
+    j = arg(job)
+    plan_file, transcript_file = arg(job / "edit-plan.json"), arg(job / "transcript.json")
     phase = state["phase"]
     again = f"{cf} next --job-dir {j}"
+    avisos = descoberta.warnings(job) if phase in ("review", "approve") else []
+    more = {"avisos": avisos} if avisos else {}
     if phase == "curate":
         if not (job / "briefing.json").is_file():
-            f = (prompts.curadoria_dir(job) / "briefing.json").as_posix()
-            return {
+            f = prompts.curadoria_dir(job) / "briefing.json"
+            out = {
                 "step": "briefing",
                 "do": "Faça o briefing com o usuário (perguntas em templates/briefing.md da skill; se ele delegar, use "
-                      f"os padrões do template). Salve o JSON em {f} e rode o comando de 'then'. Depois rode 'next'.",
-                "then": f"{cf} curate briefing --job-dir {j} --from {f}",
+                      f"os padrões do template). Salve o JSON em {f.as_posix()} e rode o comando de 'then'. Depois rode 'next'.",
+                "then": f"{cf} curate briefing --job-dir {j} --from {arg(f)}",
                 "next": again,
             }
-        tasks = prompts.discovery(job)
-        cands = " ".join(f"--candidates {t['salvar_resposta_em']}" for t in tasks)
-        return {
-            "step": "A + autores",
-            "do": "Dispare os 4 subagentes abaixo AO MESMO TEMPO, um por item: o prompt de cada um é o CONTEÚDO do "
-                  "arquivo 'prompt' (leia e passe inteiro). Claude Code: subagent_type clipforge-curator. Salve a resposta "
-                  "de cada subagente, sem mudar nada, no arquivo 'salvar_resposta_em'. Quando os 4 terminarem, rode 'then'. "
-                  "Se 'then' der erro num candidato, corrija só aquele item no arquivo e rode de novo.",
-            "subagents": tasks,
-            "then": f"{cf} curate init --job-dir {j} {cands}",
-            "next": again,
-        }
+            if not modelos.arquivo().is_file():
+                out["perguntar_modelos"] = True
+                out["gravar_modelos"] = f"{cf} modelos --perfil equilibrado"
+            return out
+        return curate_instructions(job, cf, j, again)
     if phase == "review":
         plan = load_plan(job) or {}
         clips = [c for c in plan.get("clips", []) if c.get("status") != "withdrawn"]
         role, need, notes = review_step(job, clips)
         if role in ("B", "C"):
-            t = prompts.reviewer(job, role, need, notes)
+            tasks = prompts.reviewers(job, role, need, notes)
             return {
                 "step": f"revisão {role}",
                 "clips": [c["id"] for c in need],
-                "do": f"Dispare 1 subagente (Claude Code: clipforge-curator) com o CONTEÚDO do arquivo 'prompt'. Salve a "
-                      "resposta dele, sem mudar nada, em 'salvar_resposta_em'. Rode 'then'. Depois rode 'next'.",
-                "subagents": [t],
-                "then": f"{cf} curate review --job-dir {j} --role {role} --verdicts {t['salvar_resposta_em']}",
-                "next": again,
+                "do": PARALLEL + "Rode 'then'. Depois rode 'next'.",
+                "subagents": _tasks(tasks, "revisao", job),
+                "then": f"{cf} curate review --job-dir {j} --role {role} {_files('--verdicts', tasks)}",
+                "next": again, **more,
             }
         if not need:
             return {"step": "conferir", "do": "Nenhum corte pendente de revisão: rode 'validate' e corrija o que ele listar.",
                     "validate": f"{cf} next --job-dir {j} --validate", "next": again}
-        t = prompts.creative(job, need, notes)
+        tasks = prompts.creatives(job, need, notes)
         return {
             "step": "criativo",
             "clips": [c["id"] for c in need],
-            "do": "Dispare 1 subagente (Claude Code: clipforge-curator) com o CONTEÚDO do arquivo 'prompt'. Salve a resposta "
-                  "em 'salvar_resposta_em' e rode 'then'. Se 'then' listar erros, rode 'next' de novo: o prompt novo já "
-                  "traz os erros para o subagente corrigir.",
-            "subagents": [t],
-            "then": f"{cf} curate creative --job-dir {j} --from {t['salvar_resposta_em']}",
-            "next": again,
+            "do": PARALLEL + "Rode 'then'. Se 'then' listar erros, rode 'next' de novo: o prompt novo já traz os erros "
+                  "para o subagente corrigir.",
+            "subagents": _tasks(tasks, "criativo", job),
+            "then": f"{cf} curate creative --job-dir {j} {_files('--from', tasks)}",
+            "next": again, **more,
         }
     if phase == "adjust":
-        req = (prompts.curadoria_dir(job) / "ajustes.json").as_posix()
+        req = arg(prompts.curadoria_dir(job) / "ajustes.json")
         return {
             "step": "ajustes do painel",
             "do": "O usuário pediu ajustes no painel ('requests': nota e intervalo por corte). Para cada pedido de borda, "
@@ -275,8 +319,8 @@ def instructions(state: dict, job: Path) -> dict:
                   "(só os lados que mudam). Rode 'apply' (a versão sobe e o pedido fecha). Pedido que não é de borda: "
                   "responda ao usuário no chat. Depois rode 'next'.",
             "clips": state["clips"],
-            "window": f"{cf} evidence window --transcript {j}/transcript.json --start S --end E",
-            "apply": f"{cf} evidence apply --plan {j}/edit-plan.json --transcript {j}/transcript.json --request {req}",
+            "window": f"{cf} evidence window --transcript {transcript_file} --start S --end E",
+            "apply": f"{cf} evidence apply --plan {plan_file} --transcript {transcript_file} --request {req}",
             "next": again,
         }
     if phase == "approve":
@@ -285,7 +329,7 @@ def instructions(state: dict, job: Path) -> dict:
             "do": "Rode 'panel' (abre em segundo plano e devolve o link). Mande o link ao usuário: ele ajusta, aprova e "
                   "renderiza cada corte no painel. Espere ele voltar e então rode 'next'. Não aprove nada por ele.",
             "panel": f"{cf} panel --job-dir {j}",
-            "next": again,
+            "next": again, **more,
         }
     if phase == "produce":
         return {

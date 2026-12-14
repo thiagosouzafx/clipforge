@@ -4,7 +4,7 @@ A LLM (ou o subagente curador) só devolve listas curtas com os campos editoriai
 IDs, versões, schema, citação da transcrição, snap acústico das bordas, encadeamento dos pareceres A→B→C
 (`continued_by`), resolução das palavras de ênfase para (segmento, índice) e conversão de segundos em frames.
 
-    python -m clipforge.curate init     --job-dir <job> --candidates candidatos.json [--mode natural --min 20 --max 75]
+    python -m clipforge.curate init     --job-dir <job> --candidates A-parte1.json --candidates A-parte2.json [--mode natural --min 20 --max 75]
     python -m clipforge.curate review   --job-dir <job> --role B --reviewer-id <id> --verdicts pareceres-b.json
     python -m clipforge.curate creative --job-dir <job> --from criativo.json
     python -m clipforge.curate status   --job-dir <job>
@@ -42,6 +42,7 @@ import unicodedata
 from pathlib import Path
 from typing import Any
 
+from . import descoberta, modelos
 from .evidence import apply_adjustments, bounds, query, snap_plan_borders, text_tokens
 from .gatekeeper import Gatekeeper
 from .jobpaths import work
@@ -72,7 +73,7 @@ def read_items(path: Path) -> tuple[list[dict[str, Any]], str | None]:
     rid = None
     if isinstance(data, dict):
         rid = data.get("reviewer_id")
-        data = data.get("items") or data.get("candidatos") or data.get("pareceres") or [data]
+        data = next((data[k] for k in ("items", "candidatos", "pareceres") if k in data), [data] if data else [])
     if not isinstance(data, list):
         raise ValueError(f"{path}: esperava uma lista de itens")
     return [d for d in data if isinstance(d, dict)], rid
@@ -95,6 +96,7 @@ def load_candidates(files: list[Path]) -> list[dict[str, Any]]:
         rid = rid or auto_id(stem)
         for it in items:
             it.setdefault("reviewer_id", rid)
+            it["_origem"] = stem
             if voice and not it.get("highlight"):
                 it["highlight"] = voice
             out.append(it)
@@ -164,6 +166,24 @@ def _history(job: Path, entry: dict[str, Any]) -> None:
     write(f, data)
 
 
+SAME_SPAN_SECONDS = 3.0
+
+
+def _known_spans(job: Path, clips: list[dict[str, Any]]) -> list[tuple[float, float, str | None]]:
+    """Bordas (atuais e originais) dos cortes do plano, com a voz se for destaque. O snap move bordas depois do
+    init; comparar também com as originais deixa repetir o comando sem duplicar cortes."""
+    raw = {c["id"]: c for c in (descoberta.load(job) or {}).get("candidatos", [])}
+    out = []
+    for c in clips:
+        voice = (c.get("highlight") or {}).get("voice")
+        if voice and c.get("status") == "withdrawn":
+            continue
+        out.append((float(c["source_start_seconds"]), float(c["source_end_seconds"]), voice))
+        if c["id"] in raw:
+            out.append((raw[c["id"]]["start"], raw[c["id"]]["end"], voice))
+    return out
+
+
 def init(job: Path, candidates: list[dict[str, Any]], *, mode: str = "natural", min_s: float = 20,
          max_s: float = 75, preferred: float = 45, snap: bool = True) -> dict[str, Any]:
     plan_path = job / "edit-plan.json"
@@ -177,10 +197,13 @@ def init(job: Path, candidates: list[dict[str, Any]], *, mode: str = "natural", 
                 "clips": []}
     existing = {c["id"] for c in plan["clips"]}
     n = len(plan["clips"])
-    created = []
-    errors = []
-    for i, cand in enumerate(sorted(candidates, key=lambda c: float(c["start"]))):
-        miss = [k for k in ("title", "start", "end", "central_idea", "reviewer_id") if not cand.get(k)]
+    created: list[str] = []
+    errors: list[str] = []
+    repeated: list[str] = []
+    accepted: list[dict[str, Any]] = []
+    known = _known_spans(job, plan["clips"])
+    for i, cand in enumerate(sorted(candidates, key=lambda c: float(c.get("start") or 0))):
+        miss = [k for k in ("title", "start", "end", "central_idea", "reviewer_id") if cand.get(k) in (None, "")]
         if miss:
             errors.append(f"candidato {i + 1}: faltam {', '.join(miss)}")
             continue
@@ -188,6 +211,12 @@ def init(job: Path, candidates: list[dict[str, Any]], *, mode: str = "natural", 
         if not 0 <= start < end <= plan["source"]["duration_seconds"]:
             errors.append(f"{cand['title']}: limites fora da fonte ({start}–{end})")
             continue
+        voice = cand.get("highlight")
+        if any(v == voice and abs(a - start) <= SAME_SPAN_SECONDS and abs(b - end) <= SAME_SPAN_SECONDS
+               for a, b, v in known):
+            repeated.append(f"{cand['title']} ({start:.0f}–{end:.0f} s)")
+            continue
+        known.append((start, end, voice))
         n += 1
         cid = cand.get("id") or f"clip-{n:02d}-{slug(cand['title'])}"
         while cid in existing:
@@ -215,11 +244,14 @@ def init(job: Path, candidates: list[dict[str, Any]], *, mode: str = "natural", 
                 clip["highlight"] = {"voice": cand["highlight"], "creator_id": cand["reviewer_id"]}
         plan["clips"].append(clip)
         created.append(cid)
-    if errors and not created:
-        return {"ok": False, "errors": errors}
+        accepted.append({"id": cid, "start": round(start, 3), "end": round(end, 3),
+                         "origem": cand.get("_origem") or cand["reviewer_id"]})
+    if not created:
+        return {"ok": not errors, "created": [], "repeated": repeated, "errors": errors}
     warnings = _duplicate_highlights([c for c in plan["clips"] if c["id"] in created], plan["clips"])
     Gatekeeper().validator.validate(plan)
     write(plan_path, plan)
+    descoberta.record(job, [], accepted)
     snapped = 0
     if snap and created:
         try:
@@ -227,9 +259,34 @@ def init(job: Path, candidates: list[dict[str, Any]], *, mode: str = "natural", 
         except Exception as err:  # snap é melhoria; nunca bloqueia
             errors.append(f"snap acústico indisponível: {err}")
     out = {"ok": not errors, "created": created, "snapped": snapped, "errors": errors}
+    if repeated:
+        out["repeated"] = repeated
     if warnings:
         out["warnings"] = warnings
     return out
+
+
+def init_files(job: Path, files: list[Path], **kw: Any) -> dict[str, Any]:
+    """`init` a partir dos arquivos dos curadores. Arquivo ausente ou ilegível não derruba os outros: fica como
+    não recebido e o `next` pede só ele de novo."""
+    good, stems, errors = [], [], []
+    for f in files:
+        try:
+            items = load_candidates([f])
+        except (ValueError, OSError) as err:
+            errors.append(f"{Path(f).name}: {err}")
+            continue
+        good += items
+        stems.append((Path(f).stem, len(items)))
+    res = init(job, good, **kw)
+    if errors:
+        res["ok"], res["errors"] = False, errors + res["errors"]
+    if res["created"] or res.get("repeated") or not good:
+        descoberta.record(job, [s for s, _ in stems], [])
+    resumo = descoberta.summary(job)
+    if resumo:
+        res["descoberta"] = resumo
+    return res
 
 
 def replace_highlight(job: Path, candidates: list[dict[str, Any]], **kw: Any) -> dict[str, Any]:
@@ -287,6 +344,11 @@ def review(job: Path, role: str, reviewer: str, verdicts: list[dict[str, Any]]) 
         if status not in ("passa", "revisar", "rejeitar"):
             out["errors"].append(f"{clip['id']}: status inválido {status}")
             continue
+        before = next((r for r in clip.get("reviews", []) if r["role"] == role), None)
+        if status == "revisar" and before and before["status"] == "revisar":
+            # A 2ª passada só aceita "passa" ou "rejeitar". O corte continua no painel para o usuário restaurar.
+            status = "rejeitar"
+            v = {**v, "status": status, "note": f"revisar repetido: {v.get('note') or 'sem nota'}"}
         prev = [r for r in clip.get("reviews", []) if r["role"] < role]
         if role == "C" and not any(r["role"] == "B" for r in prev):
             out["errors"].append(f"{clip['id']}: C antes de B")
@@ -323,6 +385,38 @@ def review(job: Path, role: str, reviewer: str, verdicts: list[dict[str, Any]]) 
     out["finalized"] = _finalize(job)
     out["ok"] = not out["errors"]
     return out
+
+
+def review_files(job: Path, role: str, files: list[Path], reviewer_id: str | None = None) -> dict[str, Any]:
+    """Um arquivo por lote. Lote ausente ou ilegível vira erro; os outros entram e o `next` pede só o que faltou."""
+    out: dict[str, Any] = {"passed": [], "revise": [], "rejected": [], "moved": [], "errors": []}
+    unread = []
+    for i, f in enumerate(files, 1):
+        try:
+            items, rid = read_items(f)
+        except (ValueError, OSError) as err:
+            unread.append(f"{Path(f).name}: {err}")
+            continue
+        lot = f"-{i}" if len(files) > 1 else ""
+        res = review(job, role, (reviewer_id or rid or auto_id(f"revisor-{role}")) + lot, items)
+        for k in ("passed", "revise", "rejected", "moved", "errors"):
+            out[k] += res[k]
+        out["finalized"] = res["finalized"]
+    out["errors"] = unread + out["errors"]
+    return {**out, "ok": not out["errors"]}
+
+
+def creative_files(job: Path, files: list[Path]) -> dict[str, Any]:
+    items, unread = [], []
+    for f in files:
+        try:
+            items += read_items(f)[0]
+        except (ValueError, OSError) as err:
+            unread.append(f"{Path(f).name}: {err}")
+    if not items:
+        return {"ok": False, "errors": unread or ["nenhum item nas respostas"]}
+    res = creative(job, items)
+    return {**res, "ok": res["ok"] and not unread, "errors": unread + res["errors"]}
 
 
 def _finalize(job: Path, exclude: set[str] | None = None) -> list[str]:
@@ -456,7 +550,7 @@ def creative(job: Path, items: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 BRIEFING_KEYS = {
-    "objetivo": str, "publico": str, "quantidade": (int, type(None)), "duracao": dict,
+    "objetivo": str, "publico": str, "quantidade": (int, dict, type(None)), "duracao": dict,
     "edicao": str, "modelo_hook": str, "rotulo": str,
 }
 
@@ -469,6 +563,15 @@ def briefing(job: Path, data: dict[str, Any]) -> dict[str, Any]:
             errors.append(f"falta '{k}'")
         elif not isinstance(data[k], typ):
             errors.append(f"'{k}' com tipo errado")
+    q = data.get("quantidade")
+    n = q.get("min") if isinstance(q, dict) else q
+    if (isinstance(q, dict) and set(q) != {"min"}) or (q is not None and (type(n) is not int or n < 1)):
+        errors.append("'quantidade' é um mínimo: use null, um inteiro ou {\"min\": N}")
+    floor = data.get("piso_por_hora")
+    if floor is not None and (isinstance(floor, bool) or not isinstance(floor, (int, float)) or floor <= 0):
+        errors.append("'piso_por_hora' deve ser um número maior que zero")
+    if data.get("modelos") is not None:
+        errors += modelos.errors_in(data["modelos"])
     if data.get("edicao") not in ("natural", "dinamico", "misto"):
         errors.append("'edicao' deve ser natural, dinamico ou misto")
     if data.get("modelo_hook") not in ("minimal", "podcast", "impacto", "editorial"):
@@ -502,7 +605,8 @@ def status(job: Path) -> dict[str, Any]:
         rows.append({"id": c["id"], "v": c["version"], "pareceres": roles or "-", "curadoria": c["curation_status"],
                      "ativo": c.get("status", "active") != "withdrawn", "falta": miss,
                      "dur": round(float(c["duration_seconds"]), 1), "destaque": (c.get("highlight") or {}).get("voice")})
-    return {"clips": rows}
+    resumo = descoberta.summary(job)
+    return {**({"descoberta": resumo} if resumo else {}), "clips": rows}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -512,7 +616,7 @@ def main(argv: list[str] | None = None) -> int:
     a = sub.add_parser("init")
     a.add_argument("--job-dir", type=Path, required=True)
     a.add_argument("--candidates", type=Path, action="append", required=True,
-                   help="repita para cada arquivo: A.json, autor-reporter.json, autor-narrador.json, autor-provocador.json")
+                   help="repita para cada arquivo: A-parte1.json, A-parte2.json…, autor-reporter.json…")
     a.add_argument("--mode", choices=("natural", "bounded", "preferred"), help="padrão: o do briefing.json")
     a.add_argument("--min", type=float)
     a.add_argument("--max", type=float)
@@ -522,10 +626,10 @@ def main(argv: list[str] | None = None) -> int:
     b.add_argument("--job-dir", type=Path, required=True)
     b.add_argument("--role", required=True, choices=("B", "C"))
     b.add_argument("--reviewer-id", help="id do subagente revisor (padrão: gerado, distinto por papel)")
-    b.add_argument("--verdicts", type=Path, required=True)
+    b.add_argument("--verdicts", type=Path, action="append", required=True, help="repita para cada lote")
     c = sub.add_parser("creative")
     c.add_argument("--job-dir", type=Path, required=True)
-    c.add_argument("--from", dest="src", type=Path, required=True)
+    c.add_argument("--from", dest="src", type=Path, action="append", required=True, help="repita para cada lote")
     r = sub.add_parser("replace-highlight")
     r.add_argument("--job-dir", type=Path, required=True)
     r.add_argument("--candidates", type=Path, required=True, help="autor-<voz>.json com a nova escolha")
@@ -538,19 +642,18 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "init":
         bf = args.job_dir / "briefing.json"
         dur = (read(bf).get("duracao") or {}) if bf.is_file() else {}
-        res = init(args.job_dir, load_candidates(args.candidates), mode=args.mode or dur.get("modo") or "natural",
-                   min_s=args.min or dur.get("min") or 20, max_s=args.max or dur.get("max") or 75,
-                   preferred=args.preferred or dur.get("alvo") or 45, snap=not args.no_snap)
+        res = init_files(args.job_dir, args.candidates, mode=args.mode or dur.get("modo") or "natural",
+                         min_s=args.min or dur.get("min") or 20, max_s=args.max or dur.get("max") or 75,
+                         preferred=args.preferred or dur.get("alvo") or 45, snap=not args.no_snap)
     elif args.cmd == "replace-highlight":
         res = replace_highlight(args.job_dir, load_candidates([args.candidates]))
     elif args.cmd == "briefing":
         items, _ = read_items(args.src)
         res = briefing(args.job_dir, items[0] if items else {})
     elif args.cmd == "review":
-        items, rid = read_items(args.verdicts)
-        res = review(args.job_dir, args.role, args.reviewer_id or rid or auto_id(f"revisor-{args.role}"), items)
+        res = review_files(args.job_dir, args.role, args.verdicts, args.reviewer_id)
     elif args.cmd == "creative":
-        res = creative(args.job_dir, read_items(args.src)[0])
+        res = creative_files(args.job_dir, args.src)
     else:
         res = status(args.job_dir)
     print(json.dumps(res, ensure_ascii=False, indent=1))

@@ -34,6 +34,14 @@ def launcher() -> str:
     cmd = exe.as_posix()
     return f'"{cmd}"' if " " in cmd else cmd
 
+
+
+def arg(path: Path | str) -> str:
+    """Caminho para colar num comando: com '/' e entre aspas se tiver espaço (PowerShell, cmd, bash e zsh)."""
+    text = path.as_posix() if isinstance(path, Path) else path
+    return f'"{text}"' if " " in text else text
+
+
 # nome no layout novo (dentro de _trabalho) -> caminho antigo relativo à raiz do job
 LEGACY = {
     "proxies": "proxies",

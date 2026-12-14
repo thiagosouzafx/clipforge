@@ -9,9 +9,13 @@ Sem filtro de tema: avalie só se o corte funciona (abre, desenvolve, fecha, se 
 - Público: ${PUBLICO}
 - Duração: ${DURACAO}
 
+## Trechos já usados
+Estes trechos já viraram cortes. Não use estes trechos (segundos da fonte): ${USADOS}
+O seu momento precisa ser outro: no máximo um quinto dele pode cair dentro de um trecho da lista.
+
 ## Passos
 1. Leia o mapa inteiro: ${MAP}
-2. Escolha 2 ou 3 blocos candidatos e leia o texto literal com 30 s de margem:
+2. Escolha 2 ou 3 blocos candidatos fora dos trechos já usados e leia o texto literal com 30 s de margem:
    ${CF} evidence window --transcript ${TRANSCRIPT} --start <S> --end <E>
    Para o tempo exato de uma palavra, acrescente --words. Não leia a transcrição inteira.
 3. Fique com o melhor. Início = "start" do primeiro segmento que você quer; fim = "end" do último.
