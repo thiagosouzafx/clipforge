@@ -132,7 +132,8 @@ class TestNleAndShortform(unittest.TestCase):
             self.assertTrue(out_md.is_file())
 
     def test_parakeet_transcriber_auto_and_chunked_decode(self) -> None:
-        self.assertTrue(is_parakeet_available(Path(r"E:\clipforge-v2")))
+        if not is_parakeet_available():
+            self.skipTest("modelo Parakeet não instalado nesta máquina")
         auto_tr = create_transcriber("auto")
         self.assertIsInstance(auto_tr, ParakeetTranscriber)
 

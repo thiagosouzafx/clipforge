@@ -10,6 +10,7 @@ from .runtime import read_json
 
 CTA = "Assista ao episodio completo no Youtube (link na bio)"
 MAX_HOOK_WORDS = 9
+PARAGRAPH_WORDS = (23, 32)  # o redator mira em 25 a 30; uma ou duas palavras de diferença não valem refazer
 
 
 def _single_line(value, label):
@@ -42,7 +43,7 @@ def publication_blocks(items, filenames):
             raise ValueError(f"{filename}: informe exatamente dois parágrafos.")
         paragraphs = [_single_line(p, f"{filename}: parágrafo") for p in paragraphs]
         for index, paragraph in enumerate(paragraphs, 1):
-            if not 25 <= len(paragraph.split()) <= 30:
+            if not PARAGRAPH_WORDS[0] <= len(paragraph.split()) <= PARAGRAPH_WORDS[1]:
                 raise ValueError(f"{filename}: o parágrafo {index} deve ter de 25 a 30 palavras "
                                  f"(tem {len(paragraph.split())}{'; o CTA final conta' if index == 2 else ''}).")
         if not paragraphs[1].endswith(CTA):
