@@ -23,6 +23,8 @@ Depois copie a fonte comercial Widescreen Ex (não vem no git): `Widescreen-Ex-S
 
 Atualizar: `python install.py --update`.
 
+Gastar menos ou usar um modelo de IA melhor na curadoria: `clipforge.cmd modelos --perfil economico` (ou `equilibrado`, `maximo`).
+
 ## Usar
 
 No agente: **"processe o vídeo D:/cultos/2026-12-07.mp4 com o clipforge"**.

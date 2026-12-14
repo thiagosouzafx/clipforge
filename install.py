@@ -227,6 +227,21 @@ def _cursor_user_skill_dirs(home: Path) -> list[Path]:
     return found
 
 
+def _install_agent(src: Path, dst: Path, label: str, **front: str | None) -> None:
+    """Copia o subagente trocando campos do cabeçalho (None remove): cada IDE aceita valores diferentes em `model`."""
+    lines = src.read_text(encoding="utf-8").splitlines()
+    end = lines.index("---", 1)
+    head = []
+    for line in lines[:end]:
+        key = line.partition(":")[0]
+        value = front.get(key, line)
+        if value is not None:
+            head.append(line if value is line else f"{key}: {value}")
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    dst.write_text("\n".join(head + lines[end:]) + "\n", encoding="utf-8")
+    ok(f"subagente curador ({label}): {dst}")
+
+
 def install_skill() -> list[str]:
     step(6, "Skill nos harnesses")
     home = Path.home()
@@ -251,21 +266,21 @@ def install_skill() -> list[str]:
         done.append(str(dst))
     agent = SKILL_SRC / "agents" / "clipforge-curator.md"
     if agent.is_file():
-        adst = home / ".claude" / "agents" / "clipforge-curator.md"
-        adst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(agent, adst)
-        ok(f"subagente curador: {adst}")
+        _install_agent(agent, home / ".claude" / "agents" / "clipforge-curator.md", "Claude Code")
+        # Cursor: `model` é inherit ou um id do Cursor ("sonnet" é apelido do Claude Code); quem dispara pode trocar.
+        _install_agent(agent, home / ".cursor" / "agents" / "clipforge-curator.md", "Cursor", model="inherit", tools=None)
+        if (home / ".gemini").is_dir():
+            # Antigravity: `model` é flash ou pro e não dá para trocar ao disparar; por isso são dois agentes.
+            base = home / ".gemini" / "config" / "agents"
+            _install_agent(agent, base / "clipforge-curator.md", "Antigravity", model="flash", tools=None)
+            _install_agent(agent, base / "clipforge-curator-forte.md", "Antigravity, forte",
+                           name="clipforge-curator-forte", model="pro", tools=None)
     toml = SKILL_SRC / "agents" / "clipforge-curator.toml"
     if toml.is_file() and (home / ".codex").is_dir():
         tdst = home / ".codex" / "agents" / "clipforge-curator.toml"
         tdst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(toml, tdst)
         ok(f"subagente curador (Codex): {tdst}")
-    if agent.is_file():
-        cdst = home / ".cursor" / "agents" / "clipforge-curator.md"
-        cdst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(agent, cdst)
-        ok(f"subagente curador (Cursor): {cdst}")
     if not _cursor_user_skill_dirs(home):
         print(f"   Cursor: user Agent Store não encontrado. Aponte para {SKILL_SRC / 'SKILL.md'} "
               f"(troque o marcador CLIPFORGE entre chaves duplas por {LAUNCHER.as_posix()}).")

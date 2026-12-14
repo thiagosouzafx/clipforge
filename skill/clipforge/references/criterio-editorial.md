@@ -27,8 +27,9 @@ quando um só fecha no outro. Falta de contexto na janela inicial pede outra jan
 - Candidatos rejeitados recuperados depois de redefinir as bordas.
 
 ## Quantidade
-Referência: ~10 candidatos por hora de vídeo. Respeite a quantidade do briefing. Nunca invente corte fraco para
-bater número. Além do lote comum, há sempre 3 destaques (repórter, narrador, provocador), escolhidos por autores
+Há um mínimo, nunca um máximo: piso de 20 cortes por hora de fala (ou o mínimo pedido no briefing), dividido entre as
+partes do vídeo. Todo trecho que passa no critério entra. Se uma parte não chega ao mínimo, vêm só os que passam:
+nunca invente corte fraco para bater número. Além do lote comum, há sempre 3 destaques (repórter, narrador, provocador), escolhidos por autores
 independentes.
 
 ## Bordas na fase `adjust`

@@ -35,5 +35,5 @@ ficam dentro da área 3:4 central (1080×1440, a grade do perfil do Instagram e 
 frame; o usuário ajusta no painel (Capa → Usar este frame / Ver capa). Sai como PNG 1080×1920 com o mesmo nome do MP4.
 
 ## Copy (textos-para-postagem.txt)
-Dois parágrafos de 25 a 30 palavras. O segundo termina com
+Dois parágrafos de 25 a 30 palavras (o validador aceita de 23 a 32). O segundo termina com
 `Assista ao episodio completo no Youtube (link na bio)` (conta nas palavras). O validador confere.

@@ -36,9 +36,10 @@ traz de volta com "Restaurar". Aí rode `next`: ele pede só o criativo (hook, �
 3. Leia o JSON que ele imprime. Campos que importam:
    - `phase` e `step`: onde o job está.
    - `do`: a instrução. **Faça exatamente isso, nada além.**
-   - `subagents`: lista de `{papel, prompt, salvar_resposta_em}` (ver "Subagentes").
+   - `subagents`: lista de `{papel, prompt, salvar_resposta_em, modelo}` (ver "Subagentes").
    - `then`: o comando para rodar depois que os subagentes responderem.
    - `next`: o comando para rodar no fim do passo.
+   - `avisos`: conte ao usuário em 1 frase cada (só na primeira vez que aparecer).
    - `error`: algo falhou → veja "Problemas".
 4. Rode `next` de novo e repita até `phase` = `approve` (vez do usuário) ou `done`.
 
@@ -48,10 +49,12 @@ traz de volta com "Restaurar". Aí rode `next`: ele pede só o criativo (hook, �
 | --- | --- | --- | --- | --- |
 | ingest / triage / dress | — | script | Nada: `--run` faz sozinho. | `next` mostra outra fase. |
 | curate | briefing | você + usuário | Faça as perguntas de [templates/briefing.md](templates/briefing.md), salve o JSON no caminho do `do`, rode `then`. | `then` responde `"ok": true`. |
-| curate | A + autores | 4 subagentes | Dispare os 4 ao mesmo tempo, salve cada resposta, rode `then` (`curate init`). | `then` lista `created`. |
-| review | revisão B | 1 subagente | Dispare, salve, rode `then` (`curate review --role B`). | `next` muda de step. |
-| review | revisão C | 1 subagente | Igual ao B (`--role C`). | `next` muda de step. |
-| review | criativo | 1 subagente | Dispare, salve, rode `then` (`curate creative`). Se vier `"ok": false`, rode `next` de novo: o novo prompt já traz os erros para o subagente corrigir. | `next` mostra `dress`/`approve`. |
+| curate | A | 1 subagente por parte do vídeo (~20 min cada) | Dispare todos ao mesmo tempo, salve cada resposta, rode `then` (`curate init`). | `then` lista `created`. |
+| curate | A extra | 1 por parte fraca | Igual ao A. Só aparece se uma parte ficou abaixo do mínimo ou pouco lida; acontece uma vez só. | `next` muda de step. |
+| curate | autores | 3 subagentes | Igual ao A. Eles recebem os trechos já usados e escolhem outros. | `next` mostra `review`. |
+| review | revisão B | 1 subagente por lote | Dispare, salve, rode `then` (`curate review --role B`). | `next` muda de step. |
+| review | revisão C | 1 subagente por lote | Igual ao B (`--role C`). | `next` muda de step. |
+| review | criativo | 1 subagente por lote | Dispare, salve, rode `then` (`curate creative`). Se vier `"ok": false`, rode `next` de novo: o novo prompt já traz os erros para o subagente corrigir. | `next` mostra `dress`/`approve`. |
 | approve | aprovação do usuário | usuário | Rode o comando `panel` e mande o link ao usuário. Diga: "ajuste, aprove e renderize cada corte no painel; me avise quando terminar". **Pare e espere.** | O usuário diz que terminou. |
 | adjust | ajustes do painel | você | O usuário pediu mudança de borda no painel. Siga o `do` (arquivo de ajustes + comando `apply`). | `next` sai de `adjust`. |
 | produce | render | usuário | O render é pelo painel (botão Renderizar). Só rode o comando `render` se o usuário pedir no chat, em segundo plano. | `next` mostra `done`. |
@@ -62,12 +65,19 @@ traz de volta com "Restaurar". Aí rode `next`: ele pede só o criativo (hook, �
 Para cada item de `subagents`:
 1. Leia o arquivo `prompt` (com a sua ferramenta de ler arquivos) e cole **o texto inteiro** como prompt do subagente.
    Não resuma, não acrescente. (O subagente não precisa abrir esse arquivo: ele recebe o texto.)
-2. Claude Code: ferramenta Agent com `subagent_type: "clipforge-curator"`.
-   Codex: peça um subagente do tipo `clipforge-curator` (um por item; vários itens = em paralelo) com esse texto.
-   Cursor: ferramenta Task com `subagent_type: "clipforge-curator"` (um por item; vários itens = em paralelo).
-   Antigravity e outros: um subagente/thread novo, sem o histórico desta conversa, no modelo mais barato disponível.
-   Sem subagentes: faça você mesmo, um papel por vez. Antes de cada papel, esqueça o que outros papéis
-   responderam: use só o texto do prompt daquele papel.
+2. Dispare um subagente `clipforge-curator` por item (vários itens = em paralelo) com esse texto e com o modelo de
+   `modelo`, que o usuário escolheu. `nivel` é `forte`, `medio` ou `leve`; `nome`, se vier, é o modelo exato.
+   - Claude Code: ferramenta Agent, `subagent_type: "clipforge-curator"` e `model` = `nome` (`opus`, `sonnet`, `haiku`).
+     O `model` passado aqui vale mais que o do arquivo do agente.
+   - Codex: subagente do tipo `clipforge-curator`. Com `nome`, passe esse modelo. Sem `nome`: `leve` = modelo menor,
+     `medio` = modelo intermediário, `forte` = o melhor disponível no plano. Não mude o esforço de raciocínio.
+   - Cursor: ferramenta Task, `subagent_type: "clipforge-curator"`, com o modelo escolhido igual ao Codex.
+   - Antigravity: `forte` = agente `clipforge-curator-forte` (modelo pro); `medio` e `leve` = `clipforge-curator` (flash).
+   - Outra ferramenta: um subagente ou thread novo, sem o histórico desta conversa, no modelo daquele nível.
+   - Se a ferramenta não deixa escolher o modelo ou o modelo pedido não existe no plano: siga com o que ela usar e
+     avise o usuário uma vez, em 1 frase. Nunca troque por um modelo mais caro que o nível pedido sem perguntar.
+   - Sem subagentes: faça você mesmo, um papel por vez. Antes de cada papel, esqueça o que outros papéis
+     responderam: use só o texto do prompt daquele papel. Avise uma vez que tudo roda no modelo atual.
 3. Grave a resposta do subagente **como veio** no arquivo `salvar_resposta_em` (os comandos aceitam cerca ```json e
    texto em volta). Não conserte nem complete o JSON você mesmo.
 4. Quando todos responderem, rode `then`.
@@ -104,6 +114,7 @@ Para cada item de `subagents`:
 | `curate creative`: "ênfase não encontrada" / "parágrafo ... palavras" | Rode `next` e dispare o novo prompt de criativo (ele traz os erros). |
 | Painel não abre | `CF panel --job-dir <job> --restart`. Se falhar, leia o arquivo de log que ele indicar. |
 | Usuário pede algo que não é de borda (legenda, estilo, zoom, silêncio) | É feito no próprio painel. Explique onde: [references/painel.md](references/painel.md). |
+| Usuário quer gastar menos (ou usar um modelo melhor) | `CF modelos --perfil economico` (ou `equilibrado`, `maximo`). `CF modelos` mostra o que está valendo. |
 | Render lento / qualidade / pastas | [references/tecnico.md](references/tecnico.md). |
 
 ## Para consultar só quando precisar

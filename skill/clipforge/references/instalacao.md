@@ -20,6 +20,13 @@ Opções: `--jobs-dir D:/clipforge-jobs` (onde os jobs ficam), `--skip-models` (
 ## Onde a skill é instalada
 - Claude Code: `~/.claude/skills/clipforge/` e o subagente `~/.claude/agents/clipforge-curator.md`.
 - Codex: `~/.agents/skills/clipforge/` e `~/.codex/skills/clipforge/` (versões antigas), e o subagente `~/.codex/agents/clipforge-curator.toml` (se `~/.codex` existir).
-- Antigravity: `~/.gemini/config/skills/clipforge/` (se `~/.gemini` existir).
-- Cursor: skill pessoal no user Agent Store (`skills/clipforge/`) e o subagente `~/.cursor/agents/clipforge-curator.md`.
+- Antigravity: `~/.gemini/config/skills/clipforge/` e os subagentes `clipforge-curator.md` (modelo flash) e `clipforge-curator-forte.md` (modelo pro) em `~/.gemini/config/agents/` (se `~/.gemini` existir).
+- Cursor: skill pessoal no user Agent Store (`skills/clipforge/`) e o subagente `~/.cursor/agents/clipforge-curator.md` (`model: inherit`: usa o modelo pedido ao disparar ou, sem pedido, o da conversa).
 - Outro harness: aponte para `skill/clipforge/SKILL.md` do repositório e troque o marcador CLIPFORGE (entre chaves duplas) pelo caminho do launcher `clipforge.cmd` (Windows) ou `clipforge.sh`.
+
+## Modelo de IA por tarefa
+`CF modelos` mostra e `CF modelos --perfil economico|equilibrado|maximo` troca. Fica em `~/.clipforge/modelos.json`
+(um por máquina, igual no Windows e no macOS). Por tarefa: `--papel descoberta=forte`. Para fixar o modelo exato de uma
+IDE: `--nome medio=<modelo> --ferramenta codex` (`claude-code`, `codex`, `cursor`, `antigravity`, `outra`). No
+Antigravity só existem flash e pro, definidos nos dois subagentes.
+O `model: sonnet` do subagente do Claude Code é só o padrão: o campo `modelo` de cada item do `next` vale mais.
