@@ -21,4 +21,5 @@ Opções: `--jobs-dir D:/clipforge-jobs` (onde os jobs ficam), `--skip-models` (
 - Claude Code: `~/.claude/skills/clipforge/` e o subagente `~/.claude/agents/clipforge-curator.md`.
 - Codex: `~/.agents/skills/clipforge/` e `~/.codex/skills/clipforge/` (versões antigas), e o subagente `~/.codex/agents/clipforge-curator.toml` (se `~/.codex` existir).
 - Antigravity: `~/.gemini/config/skills/clipforge/` (se `~/.gemini` existir).
+- Cursor: skill pessoal no user Agent Store (`skills/clipforge/`) e o subagente `~/.cursor/agents/clipforge-curator.md`.
 - Outro harness: aponte para `skill/clipforge/SKILL.md` do repositório e troque o marcador CLIPFORGE (entre chaves duplas) pelo caminho do launcher `clipforge.cmd` (Windows) ou `clipforge.sh`.

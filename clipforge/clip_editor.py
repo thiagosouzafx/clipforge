@@ -1449,6 +1449,58 @@ def trim_gap(job: Path, cid: str, start: float, end: float, new_start: float, ne
 
 # --------------------------------------------------------------------------- player props
 
+def lock_track(data: dict[str, Any], locks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Aplica "quem aparece" (fixado no painel) aos planos abertos; planos de uma pessoa ficam como estão.
+
+    locks: [{from: segundo da fonte, side: left|right|auto}] em ordem; cada um vale até o próximo."""
+    from .framing import track_at
+
+    orig = data.get("points", [])
+    pts = list(orig)
+    for shot in data.get("shots", []):
+        people = shot.get("people") or []
+        if shot.get("kind") != "aberto" or len(people) < 2:
+            continue
+        s0, s1 = float(shot["start"]), float(shot["end"])
+        marks = [s0, *[float(k["from"]) for k in locks if s0 < float(k["from"]) < s1], s1]
+        for a, b in zip(marks, marks[1:]):
+            side = next((k["side"] for k in reversed(locks) if float(k["from"]) <= a + 1e-3), "auto")
+            if side == "auto":
+                continue
+            cx = people[0] if side == "left" else people[-1]
+            cy = min(orig, key=lambda p: abs(p["cx"] - cx)).get("cy", 0.4)
+            end = b - 0.001
+            tail = [{"ts": b, "cx": track_at(orig, b), "cy": track_at(orig, b, "cy")}] if b < s1 else []
+            pts = [p for p in pts if not a - 1e-4 <= float(p["ts"]) < b - 1e-4]
+            if a > s0:  # troca no meio do plano: segura o enquadramento anterior até um instante antes
+                pts.append({"ts": a - 0.001, "cx": track_at(orig, a - 0.001), "cy": track_at(orig, a - 0.001, "cy")}
+                           if not any(abs(p["ts"] - (a - 0.001)) < 1e-4 for p in pts) else
+                           next(p for p in pts if abs(p["ts"] - (a - 0.001)) < 1e-4))
+            pts += [{"ts": a, "cx": cx, "cy": cy}, {"ts": end, "cx": cx, "cy": cy}, *tail]
+            pts.sort(key=lambda p: float(p["ts"]))
+    return pts
+
+
+def set_framing(job: Path, cid: str, side: str, at: float | None = None) -> dict[str, Any]:
+    """Fixa quem aparece nos planos abertos: no corte todo (at=None) ou do instante "at" (segundos do corte) em diante."""
+    if side not in ("left", "right", "auto"):
+        raise ValueError("Enquadramento: left, right ou auto.")
+    clip = _clip(read_json(_plan_path(job)), cid)
+    pres = clip.get("presentation") or {}
+    if at is None:
+        locks = [] if side == "auto" else [{"from": 0.0, "side": side}]
+    else:
+        cur, src = 0.0, 0.0
+        for a, b in joins_mod.video_ranges(load_edl(job, clip)["ranges"], joins_mod.joins_of(pres)):
+            src = a + min(max(0.0, float(at) - cur), b - a)
+            if float(at) < cur + b - a:
+                break
+            cur += b - a
+        src = round(src, 3)
+        locks = [k for k in pres.get("framingLocks") or [] if float(k["from"]) < src] + [{"from": src, "side": side}]
+    return save_clip(job, cid, presentation={"framingLocks": locks})
+
+
 def _remap_track(job: Path, cid: str, ranges: list[dict[str, Any]], joins: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """Enquadramento (tempo de fonte) → tempo do corte, seguindo a IMAGEM (que o J/L-cut desloca).
 
@@ -1459,9 +1511,12 @@ def _remap_track(job: Path, cid: str, ranges: list[dict[str, Any]], joins: dict[
     f = preview_dir(job, cid) / "track-source.json"
     if not f.is_file():
         return []
-    pts = read_json(f).get("points", [])
-    if not pts:
+    data = read_json(f)
+    if not data.get("points"):
         return []
+    plan = read_json(_plan_path(job)) if _plan_path(job).is_file() else None
+    pres = (_clip(plan, cid).get("presentation") or {}) if plan else {}
+    pts = lock_track(data, pres.get("framingLocks") or [])
     out: list[dict[str, Any]] = []
     cur = 0.0
     for a, b in joins_mod.video_ranges(ranges, joins):

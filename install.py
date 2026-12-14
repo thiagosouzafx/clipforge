@@ -208,6 +208,25 @@ def _render_skill(dst: Path) -> None:
             p.write_text(new, encoding="utf-8")
 
 
+def _cursor_user_skill_dirs(home: Path) -> list[Path]:
+    """Skills pessoais do Cursor ficam em skills/<nome>/ no user Agent Store (pasta u…)."""
+    if WIN:
+        bases = [home / "AppData" / "Local" / "Cursor" / "AgentStores" / "cursor_agent_stores"]
+    else:
+        bases = [
+            home / ".config" / "Cursor" / "AgentStores" / "cursor_agent_stores",
+            home / "Library" / "Application Support" / "Cursor" / "AgentStores" / "cursor_agent_stores",
+        ]
+    found = []
+    for base in bases:
+        if not base.is_dir():
+            continue
+        for child in sorted(base.iterdir()):
+            if child.is_dir() and child.name.startswith("u") and (child / "files").is_dir():
+                found.append(child / "files" / "skills" / "clipforge")
+    return found
+
+
 def install_skill() -> list[str]:
     step(6, "Skill nos harnesses")
     home = Path.home()
@@ -222,6 +241,8 @@ def install_skill() -> list[str]:
         targets.append(("Antigravity", home / ".gemini" / "config" / "skills" / "clipforge"))
         if (home / ".gemini" / "antigravity" / "skills").is_dir():
             targets.append(("Antigravity (legado)", home / ".gemini" / "antigravity" / "skills" / "clipforge"))
+    for dst in _cursor_user_skill_dirs(home):
+        targets.append(("Cursor", dst))
     done = []
     for name, dst in targets:
         dst.parent.mkdir(parents=True, exist_ok=True)
@@ -240,7 +261,14 @@ def install_skill() -> list[str]:
         tdst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(toml, tdst)
         ok(f"subagente curador (Codex): {tdst}")
-    print(f"   Outros harnesses: aponte para {SKILL_SRC / 'SKILL.md'} (troque o marcador CLIPFORGE entre chaves duplas por {LAUNCHER.as_posix()}).")
+    if agent.is_file():
+        cdst = home / ".cursor" / "agents" / "clipforge-curator.md"
+        cdst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(agent, cdst)
+        ok(f"subagente curador (Cursor): {cdst}")
+    if not _cursor_user_skill_dirs(home):
+        print(f"   Cursor: user Agent Store não encontrado. Aponte para {SKILL_SRC / 'SKILL.md'} "
+              f"(troque o marcador CLIPFORGE entre chaves duplas por {LAUNCHER.as_posix()}).")
     return done
 
 

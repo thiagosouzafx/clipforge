@@ -285,6 +285,20 @@ def calibrate(workspace: Path | str | None, base_cmd: list[str], out_dir: Path, 
     return {"best": best, "results": results, "gpu_encode": gpu}
 
 
+def master_gpu_ffmpeg(workspace: Path | str | None = None) -> str | None:
+    """ffmpeg do Remotion para codificar o master na NVIDIA quando o NVENC do ffmpeg do sistema não funciona.
+
+    Caso típico: driver antigo (placas GTX 10xx param na série 58x) e ffmpeg novo exigindo driver mais recente.
+    """
+    p = profile(workspace)
+    if workspace is None or not p["gpu"] or p["encoder"] != "libx264" or p["overrides"].get("encoder"):
+        return None
+    if not remotion_gpu_encode(workspace):
+        return None
+    found = sorted(Path(workspace).glob("node_modules/@remotion/compositor-*/ffmpeg*"))
+    return str(found[0]) if found else None
+
+
 def master_video_args(workspace: Path | str | None = None) -> list[str]:
     return encoder_args(profile(workspace)["encoder"], "master")
 
