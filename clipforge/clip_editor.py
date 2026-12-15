@@ -65,6 +65,12 @@ def load_preset(job: Path, name: str | None = None) -> dict[str, Any]:
     if not path.is_file():
         raise ValueError(f"Preset '{name}' ausente em {PRESETS_DIR}.")
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    try:  # fontes do Google que o preset usa e substitutas das comerciais que faltam neste PC
+        from . import fonts as fontlib
+
+        fontlib.prepare(fontlib.look_fonts(data), preset=data)
+    except Exception as err:
+        print(f"[fontes] {err}", file=sys.stderr)
     panel = data.pop("panel", None) or {}
     if panel.get("style"):
         st = dict(data.get("style") or {})
@@ -1088,8 +1094,19 @@ def list_fonts() -> list[dict[str, str]]:
     for f in sorted(root.rglob("*")):
         if f.suffix.lower() in FONT_EXTS and f.is_file():
             rel = f.relative_to(root).as_posix()
+            if rel.startswith("substituta/"):
+                continue  # substituta de fonte local ausente: aparece pelo nome da original
             label = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", f.stem).replace("-", " ").replace("_", " ")
-            out.append({"path": rel, "label": re.sub(r"\s+", " ", label).strip()})
+            item = {"path": rel, "label": re.sub(r"\s+", " ", label).strip()}
+            if rel.startswith("google/"):
+                item["source"] = "google"
+            out.append(item)
+    from . import fonts as fontlib
+
+    for rel in fontlib.local_missing(root):
+        if (root / fontlib.SUBST / rel).is_file():
+            label = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", Path(rel).stem).replace("-", " ")
+            out.append({"path": rel, "label": f"{label} (substituta)", "source": "substituta"})
     return out
 
 
@@ -1101,7 +1118,10 @@ def _clean_look(look: dict[str, Any] | None, keys: set[str]) -> dict[str, Any]:
         if k not in keys or v is None or v == "":
             continue
         if k in {"font", "emphFont", "labelFont"} and v not in fonts:
-            raise ValueError(f"Fonte ausente em public/fonts: {v}")
+            from . import fonts as fontlib
+
+            if not fontlib.ensure(v) and not fontlib.ensure_substitute(v):  # Google: baixa agora
+                raise ValueError(f"Fonte ausente em public/fonts: {v}")
         if k in {"blend", "emphBlend"} and v not in BLEND_MODES:
             raise ValueError(f"Mesclagem desconhecida: {v}")
         if k == "anim" and "color" in keys and v not in PHRASE_ANIMS:

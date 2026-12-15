@@ -125,6 +125,8 @@ def export_settings(job: Path) -> dict[str, Any]:
     fonts: dict[str, str] = {}
     total = 0
     for rel in sorted(used - tracked):
+        if rel.startswith("google/"):
+            continue  # Google Fonts: o outro PC baixa sozinho pelo caminho
         f = (FONTS_DIR / rel).resolve()
         if not f.is_file() or FONTS_DIR.resolve() not in f.parents:
             continue

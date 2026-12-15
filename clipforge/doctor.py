@@ -75,10 +75,15 @@ def checks() -> list[dict]:
     fonts = ROOT / "public" / "fonts"
     add("Fontes livres (Poppins, Inter, Lora, Playfair)", (fonts / "poppins").is_dir() and (fonts / "inter").is_dir(),
         "", "git pull (vêm no repositório)")
-    ws = fonts / "Widescreen-Ex-SemiBold.ttf"
-    add("Fonte Widescreen Ex (comercial)", ws.is_file(), "preset IVP / hooks podcast e impacto",
-        f"copie Widescreen-Ex-SemiBold.ttf para {fonts} e Widescreen-Ex-Black.ttf para {fonts / 'ivpcast'} "
-        "(fonte paga, não vai no git)", optional=False)
+    from . import fonts as fontlib
+
+    absent = fontlib.local_missing()
+    covered = all((fonts / fontlib.SUBST / rel).is_file() for rel in absent)
+    add("Fonte Widescreen Ex (comercial, opcional)", not absent,
+        "presente" if not absent else ("usando a substituta do Google (Unbounded) até você copiar a original"
+                                       if covered else "sem a original e sem substituta"),
+        f"opcional: copie Widescreen-Ex-SemiBold.ttf para {fonts} e Widescreen-Ex-Black.ttf para {fonts / 'ivpcast'}"
+        + ("" if covered else "; ou rode com internet: clipforge fonts verificar"), optional=True)
     try:
         from .hardware import calibrated_concurrency, summary
         add("Perfil de hardware", True, summary(ROOT))

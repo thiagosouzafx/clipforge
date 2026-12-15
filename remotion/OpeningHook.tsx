@@ -2,6 +2,7 @@ import React, {useEffect} from 'react';
 import {cancelRender, continueRender, delayRender, Easing, interpolate, staticFile, useCurrentFrame, useVideoConfig} from 'remotion';
 import type {OpeningHook} from './types';
 import {useWidescreenFont} from './styles/captionPreset';
+import {fontSrc} from './fontSrc';
 
 const OPTIONS = {
   podcast: {accent: '#ff9b42', label: '#ff7050', background: 'linear-gradient(90deg, rgba(19,16,18,.92), rgba(19,16,18,.62) 78%, transparent)', motion: 'rise', top: 1190},
@@ -16,7 +17,7 @@ function useHookBlackFont(enabled: boolean) {
   useEffect(() => {
     if (!enabled) return;
     const handle = delayRender('Carregando Widescreen Ex Black do hook');
-    blackFont ??= new FontFace('ClipForge Widescreen Black', `url('${staticFile('fonts/ivpcast/Widescreen-Ex-Black.ttf')}')`).load();
+    blackFont ??= new FontFace('ClipForge Widescreen Black', fontSrc('ivpcast/Widescreen-Ex-Black.ttf')).load();
     blackFont.then((font) => {
       document.fonts.add(font);
       continueRender(handle);

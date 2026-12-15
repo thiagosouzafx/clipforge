@@ -1,7 +1,8 @@
 import { isOut } from "../lib";
 import { AlignCenter, AlignLeft, AlignRight, ChevronDown, RotateCcw, TextAlignJustify } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { BlendMode, CaptionLook, Clip, FontInfo, HookLook, LookPatch, PhraseLook, TextLook, TextStyle, TextStylePatch } from "../api";
+import type { BlendMode, CaptionLook, Clip, FontInfo, GoogleFamily, HookLook, LookPatch, PhraseLook, TextLook, TextStyle, TextStylePatch } from "../api";
+import { api } from "../api";
 import { cn } from "../lib";
 import { SAFE_AREA, HOOK_DEFAULTS, PHRASE_DEFAULTS } from "../../../remotion/shortform/textStyle";
 import { Button } from "./ui/button";
@@ -47,7 +48,9 @@ function useFontFaces(fonts: FontInfo[]) {
         .map(async (f) => {
           loadedFonts.add(f.path);
           try {
-            const face = new FontFace(fam(f.path), `url('/fonts/${f.path}')`, { weight: "100 900" });
+            const face = new FontFace(fam(f.path), `url('/fonts/${f.path}'), url('/fonts/substituta/${f.path}')`, {
+              weight: "100 900",
+            });
             document.fonts.add(await face.load());
           } catch {
             /* fonte inválida: fica com a fonte da UI */
@@ -74,7 +77,43 @@ function FontPicker({
   onChange: (path: string | null) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [q, setQ] = useState("");
+  const [found, setFound] = useState<GoogleFamily[]>([]);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
   const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open || q.trim().length < 2) {
+      setFound([]);
+      return;
+    }
+    let alive = true;
+    const t = setTimeout(() => {
+      api
+        .googleFonts(q.trim())
+        .then((r) => alive && setFound(r.families.slice(0, 12)))
+        .catch(() => alive && setFound([]));
+    }, 250);
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
+  }, [q, open]);
+  const pickGoogle = async (family: string, weight: number) => {
+    setBusy(`${family} ${weight}`);
+    setErr(null);
+    try {
+      const r = await api.googleFontGet(family, weight);
+      setFontList(r.fonts);
+      onChange(r.path);
+      setOpen(false);
+      setQ("");
+    } catch (e) {
+      setErr(`Não consegui baixar ${family}: ${(e as Error).message}`);
+    } finally {
+      setBusy(null);
+    }
+  };
   useEffect(() => {
     if (!open) return;
     const close = (e: PointerEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
@@ -95,7 +134,37 @@ function FontPicker({
         <ChevronDown className="size-3.5 shrink-0 text-muted" />
       </button>
       {open && (
-        <ul className="absolute z-20 mt-1 max-h-64 w-full overflow-y-auto rounded-[6px] border border-border bg-surface py-1">
+        <ul className="absolute z-20 mt-1 max-h-80 w-full min-w-[260px] overflow-y-auto rounded-[6px] border border-border bg-surface py-1">
+          <li className="px-2 pb-1">
+            <input
+              autoFocus
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder="Buscar no Google Fonts…"
+              className="h-8 w-full rounded-[6px] border border-border bg-bg px-2 text-[12px] text-fg outline-none focus:border-muted"
+            />
+          </li>
+          {found.map((g) => (
+            <li key={g.family} className="px-2 py-1">
+              <div className="truncate text-[13px] text-fg">
+                {g.family} <span className="text-[11px] text-muted">· Google Fonts</span>
+              </div>
+              <div className="mt-0.5 flex flex-wrap gap-1">
+                {g.weights.map((w) => (
+                  <button
+                    key={w}
+                    disabled={!!busy}
+                    onClick={() => void pickGoogle(g.family, w)}
+                    className="h-6 rounded-[4px] border border-border px-1.5 text-[11px] text-muted hover:border-muted hover:text-fg disabled:opacity-50"
+                  >
+                    {busy === `${g.family} ${w}` ? "baixando…" : w}
+                  </button>
+                ))}
+              </div>
+            </li>
+          ))}
+          {err && <li className="px-2 py-1 text-[11px] text-red-400">{err}</li>}
+          {found.length > 0 && <li className="mx-2 my-1 border-t border-border" />}
           <li>
             <button
               className={cn("block h-8 w-full px-2 text-left text-[12px] text-muted hover:bg-surface-2", !value && "text-fg")}
@@ -125,7 +194,8 @@ function FontPicker({
             </li>
           ))}
           <li className="border-t border-border px-2 pt-1.5 pb-1 text-[11px] leading-4 text-muted">
-            Nova fonte: solte o .ttf em public/fonts e recarregue.
+            Fonte do Google: busque acima, ela é baixada na hora. Fonte local (arquivo, ex.: a da marca): solte o .ttf
+            em public/fonts e recarregue.
           </li>
         </ul>
       )}
@@ -536,8 +606,13 @@ const PHRASE_CAPS: Caps = {
   def: { uppercase: true, shadow: true, stroke: 0, glow: false },
 };
 
-/** Carrega a lista de fontes uma vez por sessão do painel. */
+/** Carrega a lista de fontes uma vez por sessão do painel (e de novo quando uma fonte do Google é baixada). */
 let fontsCache: Promise<FontInfo[]> | null = null;
+const fontListeners = new Set<(f: FontInfo[]) => void>();
+function setFontList(list: FontInfo[]) {
+  fontsCache = Promise.resolve(list);
+  fontListeners.forEach((fn) => fn(list));
+}
 export function useFonts(): FontInfo[] {
   const [fonts, setFonts] = useState<FontInfo[]>([]);
   useEffect(() => {
@@ -547,8 +622,10 @@ export function useFonts(): FontInfo[] {
       .catch(() => []);
     let alive = true;
     void fontsCache.then((f) => alive && setFonts(f));
+    fontListeners.add(setFonts);
     return () => {
       alive = false;
+      fontListeners.delete(setFonts);
     };
   }, []);
   useFontFaces(fonts);

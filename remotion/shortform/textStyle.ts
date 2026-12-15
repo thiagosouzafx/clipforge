@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useState } from "react";
-import { continueRender, delayRender, staticFile } from "remotion";
+import { continueRender, delayRender } from "remotion";
+import { fontSrc } from "../fontSrc";
 import type { MotionSpec } from "./motion";
 
 /**
@@ -148,7 +149,7 @@ function loadFont(path: string): Promise<void> {
   if (hit) return hit;
   const p = (async () => {
     if (typeof FontFace === "undefined" || typeof document === "undefined") return;
-    const face = new FontFace(slug(path), `url('${staticFile(`fonts/${path}`)}')`, { weight: "100 900" });
+    const face = new FontFace(slug(path), fontSrc(path), { weight: "100 900" });
     try {
       document.fonts.add(await face.load());
     } catch (err) {

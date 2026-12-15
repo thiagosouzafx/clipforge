@@ -139,6 +139,15 @@ export interface TextStylePatch {
 export interface FontInfo {
   path: string;
   label: string;
+  /** google: baixada do Google Fonts; substituta: fonte local ausente, mostrada com a substituta. */
+  source?: "google" | "substituta";
+}
+
+export interface GoogleFamily {
+  family: string;
+  category: string;
+  weights: number[];
+  italic: boolean;
 }
 
 /** Props da ShortformComposition (as mesmas do render) mais a duração em frames. */
@@ -333,6 +342,9 @@ export const api = {
   visualScope: (id: string) =>
     call<{ change: { id: string; title: string }[]; approved: string[] }>(`/api/visual-scope/${encodeURIComponent(id)}`),
   fonts: () => call<{ fonts: FontInfo[] }>("/api/fonts"),
+  googleFonts: (q: string) => call<{ families: GoogleFamily[] }>(`/api/fonts/google?q=${encodeURIComponent(q)}`),
+  googleFontGet: (family: string, weight: number, italic = false) =>
+    call<{ path: string; fonts: FontInfo[] }>("/api/fonts/google", { family, weight, italic }),
   settingsExport: () =>
     call<{ code: string; chars: number; summary: { job: string; preset: string; visual: boolean; clips: number; fonts: string[] } }>(
       "/api/settings-export",

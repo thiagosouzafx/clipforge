@@ -15,7 +15,7 @@ import subprocess
 import sys
 import tempfile
 from typing import Any
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from .jobpaths import delivery, work
 from .contact_sheet import generate_contact_sheet
@@ -873,6 +873,13 @@ class ReviewPanelHandler(BaseHTTPRequestHandler):
             self._send_json(200, {"fonts": clip_editor.list_fonts()})
             return
 
+        if path == "/api/fonts/google":
+            from . import fonts as fontlib
+
+            q = (parse_qs(urlparse(self.path).query).get("q") or [""])[0]
+            self._send_json(200, {"families": fontlib.search(q, 40)})
+            return
+
         if path == "/api/batch":
             try:
                 self._send_json(200, build_batch(self.service, self.renderer))
@@ -1205,6 +1212,13 @@ class ReviewPanelHandler(BaseHTTPRequestHandler):
             payload = self._read_json_body()
             if path.startswith("/api/clip/"):
                 self._send_json(200, self._clip_edit(path.removeprefix("/api/clip/"), payload))
+                return
+            if path == "/api/fonts/google":
+                from . import fonts as fontlib
+
+                rel = fontlib.download(str(payload["family"]), int(payload.get("weight") or 400),
+                                       bool(payload.get("italic")))
+                self._send_json(200, {"path": rel, "fonts": clip_editor.list_fonts()})
                 return
             if path == "/api/request-change":
                 cid = str(payload.get("id") or payload.get("clip_id") or "")

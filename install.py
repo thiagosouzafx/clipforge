@@ -162,6 +162,8 @@ def models(skip: bool) -> bool:
         fail("download dos modelos falhou", "rode de novo com internet: clipforge setup-models")
         return False
     ok("modelos prontos")
+    # Fontes do Google que os presets usam e substituta das comerciais que faltam (Widescreen Ex → Unbounded).
+    run([VENV_PY, "-m", "clipforge.fonts", "verificar"])
     return True
 
 

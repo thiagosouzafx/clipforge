@@ -18,8 +18,9 @@ cd C:/clipforge
 python install.py
 ```
 
-Depois copie a fonte comercial Widescreen Ex (não vem no git): `Widescreen-Ex-SemiBold.ttf` → `public/fonts/`,
-`Widescreen-Ex-Black.ttf` → `public/fonts/ivpcast/`. Confira com `clipforge.cmd doctor` (macOS/Linux: `./clipforge.sh doctor`).
+Fontes do Google Fonts são baixadas sozinhas (busca no painel, ou `clipforge.cmd fonts buscar <nome>`). Opcional: a
+fonte comercial Widescreen Ex do preset IVP (não vem no git): `Widescreen-Ex-SemiBold.ttf` → `public/fonts/`,
+`Widescreen-Ex-Black.ttf` → `public/fonts/ivpcast/`; sem ela o render usa a substituta Unbounded. Confira com `clipforge.cmd doctor` (macOS/Linux: `./clipforge.sh doctor`).
 
 Atualizar: `python install.py --update`.
 

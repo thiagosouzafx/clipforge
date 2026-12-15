@@ -51,3 +51,7 @@ public/fonts/ivpcast/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Cache do Google Fonts e substitutas (baixados sozinhos; clipforge fonts verificar)
+public/fonts/google/
+public/fonts/substituta/

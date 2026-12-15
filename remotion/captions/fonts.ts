@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { continueRender, delayRender, staticFile } from "remotion";
+import { continueRender, delayRender } from "remotion";
+import { fontSrc } from "../fontSrc";
 
 export type CaptionFontGroup =
   | "widescreen"
@@ -114,8 +115,7 @@ async function loadFontFace(spec: FontFaceSpec): Promise<void> {
   if (typeof FontFace === "undefined" || typeof document === "undefined") {
     return;
   }
-  const url = staticFile(spec.src);
-  const face = new FontFace(spec.family, `url('${url}')`, {
+  const face = new FontFace(spec.family, fontSrc(spec.src.replace(/^fonts\//, "")), {
     weight: spec.weight,
     style: spec.style,
   });

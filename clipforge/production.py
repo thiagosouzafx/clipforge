@@ -361,8 +361,17 @@ def material(workspace, item):
         if component.exists() and re.search(r"<(?:AbsoluteFill|Video)\b[^>]*?\s(?:from|trimBefore|startFrom)\s*=\s*\{\s*[1-9]\d*\s*\}", component.read_text(encoding="utf-8"), re.S):
             raise ValueError(f"{name}: offset literal no componente compartilhado. Use o trim individual.")
     resources = list((workspace / "remotion").rglob("*"))
+    # Cache do Google Fonts e substitutas entram só quando o corte usa: baixar uma fonte nova não refaz os renders.
+    cached = (workspace / "public/fonts/google", workspace / "public/fonts/substituta")
     resources += [p for p in (workspace / "public").rglob("*")
-                  if p.suffix.lower() in {".ttf", ".otf", ".woff", ".woff2", ".png", ".jpg", ".jpeg", ".svg", ".webp"}]
+                  if p.suffix.lower() in {".ttf", ".otf", ".woff", ".woff2", ".png", ".jpg", ".jpeg", ".svg", ".webp"}
+                  and not any(p.is_relative_to(c) for c in cached)]
+    from . import fonts as fontlib
+
+    used = fontlib.look_fonts(item["props"])
+    fontlib.prepare(used, root=workspace / "public/fonts")
+    resources += [workspace / "public/fonts" / rel for rel in used]
+    resources += [workspace / "public/fonts" / fontlib.SUBST / rel for rel in used | set(fontlib.DEFAULT_SUBST)]
     resources += [workspace / "remotion.config.ts", workspace / "package-lock.json",
                   workspace / "public/fonts/Widescreen-Ex-SemiBold.ttf", entry]
     assets = []
@@ -370,8 +379,8 @@ def material(workspace, item):
         if path.is_file() and path.suffix.lower() in {".ts", ".tsx", ".json", ".ttf", ".otf", ".woff", ".woff2", ".png", ".jpg", ".jpeg", ".svg", ".webp"}:
             assets.append([path.relative_to(workspace).as_posix(), file_sha256(path)])
     font = workspace / "public/fonts/Widescreen-Ex-SemiBold.ttf"
-    if not font.is_file():
-        raise ValueError("Fonte Widescreen local ausente.")
+    if not font.is_file() and not (workspace / "public/fonts" / fontlib.SUBST / "Widescreen-Ex-SemiBold.ttf").is_file():
+        raise ValueError("Fonte Widescreen ausente e sem substituta (rode com internet: clipforge fonts verificar).")
     props = dict(item["props"])
     for key in ("videoSrc", "proxyHeadroomStart", "proxyHeadroomEnd", "showHud", "humanDecision", "sfxSrc", "mattingOverlays"):
         props.pop(key, None)

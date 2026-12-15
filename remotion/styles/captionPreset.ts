@@ -1,4 +1,5 @@
-import { delayRender, continueRender, cancelRender, staticFile } from "remotion";
+import { delayRender, continueRender, cancelRender } from "remotion";
+import { fontSrc } from "../fontSrc";
 import React, { useEffect, useState } from "react";
 
 /**
@@ -74,23 +75,23 @@ export function useWidescreenFont() {
     const handle = delayRender("Loading Widescreen Ex SemiBold font");
 
     if (!fontLoadPromise) {
-      const fontUrl = staticFile("fonts/Widescreen-Ex-SemiBold.ttf");
-      const f1 = new FontFace("Widescreen Ex SemiBold", `url('${fontUrl}') format('truetype')`, {
+      const src = fontSrc("Widescreen-Ex-SemiBold.ttf");
+      const f1 = new FontFace("Widescreen Ex SemiBold", src, {
         weight: "normal",
         style: "normal",
         display: "block",
       });
-      const f2 = new FontFace("Widescreen Ex SemiBold", `url('${fontUrl}') format('truetype')`, {
+      const f2 = new FontFace("Widescreen Ex SemiBold", src, {
         weight: "600",
         style: "normal",
         display: "block",
       });
-      const f3 = new FontFace("Widescreen Ex", `url('${fontUrl}') format('truetype')`, {
+      const f3 = new FontFace("Widescreen Ex", src, {
         weight: "normal",
         style: "normal",
         display: "block",
       });
-      const f4 = new FontFace("Widescreen Ex", `url('${fontUrl}') format('truetype')`, {
+      const f4 = new FontFace("Widescreen Ex", src, {
         weight: "600",
         style: "normal",
         display: "block",
