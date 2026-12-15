@@ -404,6 +404,7 @@ def save_clip(
         pres = dict(clip.get("presentation") or {})
         if presentation:
             pres.update(presentation)
+            pres = {k: v for k, v in pres.items() if v is not None}  # None apaga a chave
         edl = load_edl(job, clip)
         if ranges is not None:
             if not ranges:
@@ -682,16 +683,21 @@ def ensure_proxy(
     return entry
 
 
-def ensure_source_track(job: Path, cid: str, entry: dict[str, Any], start: float, end: float) -> None:
+def ensure_source_track(job: Path, cid: str, entry: dict[str, Any], start: float, end: float,
+                        ranges: list[dict[str, Any]] | None = None, *, refresh: bool = True,
+                        force: bool = False) -> None:
     """Enquadramento automático (rosto, trocas de câmera, quem fala no plano aberto) em tempo de fonte.
 
-    Roda no proxy; o resultado fica em track-source.json e é remapeado para a saída (J/L-cut incluso) nas props."""
+    Roda no proxy; o resultado fica em track-source.json e é remapeado para a saída (J/L-cut incluso) nas props.
+    ranges: trechos que ficam no corte (o que saiu na edição não decide quem aparece). refresh=False mantém um
+    enquadramento de motor antigo que já cobre o trecho (corte aprovado: o que o usuário viu é o que sai)."""
     from . import framing
 
     out = preview_dir(job, cid) / "track-source.json"
-    if out.is_file():
+    if out.is_file() and not force:
         data = read_json(out)
-        if data.get("engine") == framing.ENGINE and data.get("start", 1e9) <= start and data.get("end", -1) >= end:
+        covers = data.get("start", 1e9) <= start and data.get("end", -1) >= end
+        if covers and (data.get("engine") == framing.ENGINE or not refresh):
             return
     proxy = work(job, "proxies") / entry["proxy_filename"]
     h0 = float(entry["headroom_start"])
@@ -699,8 +705,10 @@ def ensure_source_track(job: Path, cid: str, entry: dict[str, Any], start: float
     speech = [(float(w.get("source_start", w["start"])) - h0, float(w.get("source_end", w["end"])) - h0)
               for seg in _transcript(job).get("segments", []) for w in seg.get("words") or []
               if float(w["end"]) >= a and float(w["start"]) <= b]
-    res = framing.analyze(proxy, a - h0, b - h0, speech)
+    keep = [(float(r["start"]) - h0, float(r["end"]) - h0) for r in ranges] if ranges else None
+    res = framing.analyze(proxy, a - h0, b - h0, speech, keep=keep)
     write_json(out, {"engine": framing.ENGINE, "start": a, "end": b,
+                     "keep": [[round(float(r["start"]), 3), round(float(r["end"]), 3)] for r in ranges or []],
                      "shots": [{**sh, "start": round(h0 + sh["start"], 3), "end": round(h0 + sh["end"], 3)} for sh in res["shots"]],
                      "points": [{"ts": round(h0 + p["t"], 3), "cx": p["cx"], "cy": p["cy"]} for p in res["points"]]})
 
@@ -719,9 +727,25 @@ def ensure_framing(job: Path, cid: str) -> None:
     if not entry or not (work(job, "proxies") / entry["proxy_filename"]).is_file():
         return
     try:
-        ensure_source_track(job, cid, entry, min(float(r["start"]) for r in ranges), max(float(r["end"]) for r in ranges))
+        ensure_source_track(job, cid, entry, min(float(r["start"]) for r in ranges), max(float(r["end"]) for r in ranges),
+                            ranges, refresh=clip.get("human_decision") != "approved")
     except Exception as err:  # sem enquadramento a câmera fica no centro; não derruba prévia nem render
         print(f"[{cid}] enquadramento automático indisponível: {err}", file=sys.stderr)
+
+
+def refresh_framing(job: Path, cid: str) -> dict[str, Any]:
+    """Refaz o enquadramento automático do corte com o motor atual e o corte como está editado.
+
+    Apaga o enquadramento antigo por quadro (scenes/staticCameraX) e o "Quem aparece" fixado. Não aprova nem
+    renderiza: o corte fica para o usuário conferir no painel."""
+    plan = read_json(_plan_path(job))
+    clip = _clip(plan, cid)
+    ranges = load_edl(job, clip)["ranges"]
+    entry = ensure_proxy(job, plan, clip, start=min(float(r["start"]) for r in ranges),
+                         end=max(float(r["end"]) for r in ranges))
+    ensure_source_track(job, cid, entry, min(float(r["start"]) for r in ranges), max(float(r["end"]) for r in ranges),
+                        ranges, force=True)
+    return save_clip(job, cid, presentation={"scenes": None, "staticCameraX": None, "framingLocks": None})
 
 
 def dress_clip(job: Path, cid: str, preset: dict[str, Any], *, workspace: Path) -> dict[str, Any]:
@@ -771,7 +795,7 @@ def dress_clip(job: Path, cid: str, preset: dict[str, Any], *, workspace: Path) 
     )
     if (sf.get("elements") or {}).get("tracking") and not ({"staticCameraX", "scenes"} & pres.keys()):
         try:
-            ensure_source_track(job, cid, entry, ranges[0]["start"], ranges[-1]["end"])
+            ensure_source_track(job, cid, entry, ranges[0]["start"], ranges[-1]["end"], ranges, force=True)
         except Exception as err:  # enquadramento é opcional: sem ele a câmera fica no centro
             print(f"[{cid}] enquadramento automático indisponível: {err}", file=sys.stderr)
     save_clip(
@@ -1748,7 +1772,20 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--force", action="store_true", help="Refaz cortes já vestidos (descarta ajustes de borda).")
     p.add_argument("--apply-curation", type=Path, help="Grava a curadoria complementar (JSON) no plano, sem vestir.")
     p.add_argument("--repair-words", choices=["check", "apply"], help="Palavras comidas pelo corte de silêncio: listar ou devolver.")
+    p.add_argument("--refazer-enquadramento", nargs="+", metavar="CORTE",
+                   help="Refaz o enquadramento automático destes cortes (id ou número), sem aprovar nem renderizar.")
     args = p.parse_args(argv)
+    if args.refazer_enquadramento:
+        plan = read_json(_plan_path(args.job_dir))
+        done = []
+        for want in args.refazer_enquadramento:
+            num = want.isdigit() and int(want)
+            cid = next(c["id"] for c in plan["clips"]
+                       if c["id"] == want or (num and c["id"].startswith(f"clip-{num:02d}-")))
+            refresh_framing(args.job_dir, cid)
+            done.append(cid)
+        print(json.dumps({"enquadramento_refeito": done}, ensure_ascii=False))
+        return 0
     if args.repair_words:
         print(json.dumps(repair_eaten_words(args.job_dir, dry_run=args.repair_words == "check"), ensure_ascii=False, indent=1))
         return 0

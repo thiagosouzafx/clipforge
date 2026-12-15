@@ -42,7 +42,7 @@ Padrões de um corte novo (preset `ivp-culto`): emenda **J-cut 350 ms**, pausas 
 | Liberar espaço | **Limpar arquivos de trabalho** (confirmação; não roda durante render). |
 
 ## Enquadramento 9:16 (automático)
-Se o automático seguir a pessoa errada no plano aberto, o usuário usa **Quem aparece** (embaixo do player): Esquerda,
+Se o automático seguir a pessoa errada no plano aberto, o usuário abre **Avançado: corrigir o enquadramento** (embaixo do player) e usa **Quem aparece**: Esquerda,
 Direita ou Auto, no corte todo ou "daqui em diante".
 
 Com "Enquadramento automático (rosto e quem fala)" ligado (padrão), o ClipForge recorta sozinho a partir do vídeo:

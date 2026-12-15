@@ -22,7 +22,7 @@ import json
 import sys
 import time
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 FIXTURES = Path(__file__).resolve().parent.parent / "tests" / "fixtures" / "framing"
 SPEC = FIXTURES / "_spec.json"
@@ -169,25 +169,49 @@ def score(case: dict[str, Any], points: list[dict[str, float]]) -> dict[str, Any
     return out
 
 
-def run(jobs: Path, only: list[str] | None = None,
-        detector: Callable[[dict[str, Any], Path], list[dict[str, float]]] = detect) -> list[dict[str, Any]]:
-    rows = []
-    for case in load_cases():
-        name = f"{case['job'].split('-')[0]} {case['clip'][:7]}"
-        if only and not any(o in case["job"] + case["clip"] for o in only):
+def _one(case: dict[str, Any], jobs: Path, steps: str | None) -> dict[str, Any]:
+    if steps is not None:
+        from . import framing
+        framing.ACTIVE = set(steps.split(",")) - {""}
+    t0 = time.time()
+    res = score(case, detect(case, jobs))
+    return {"corte": f"{case['job'].split('-')[0]} {case['clip'][:7]}", **res, "s": round(time.time() - t0, 1)}
+
+
+def run(jobs: Path, only: list[str] | None = None, steps: str | None = None, workers: int = 1,
+        quiet: bool = False) -> list[dict[str, Any]]:
+    """steps: etapas do detector ligadas (framing.STEPS, separadas por vírgula); None = como está em produção."""
+    from concurrent.futures import ProcessPoolExecutor
+
+    cases = [c for c in load_cases() if not only or any(o in c["job"] + c["clip"] for o in only)]
+    if workers > 1:
+        with ProcessPoolExecutor(workers) as ex:
+            rows = list(ex.map(_one, cases, [jobs] * len(cases), [steps] * len(cases)))
+    else:
+        rows = [_one(c, jobs, steps) for c in cases]
+    for res in rows:
+        name = res["corte"]
+        if quiet:
             continue
-        t0 = time.time()
-        res = score(case, detector(case, jobs))
-        rows.append({"corte": name, **res, "s": round(time.time() - t0, 1)})
         print(f"{name:20s} certo {res['certo']:5.1f}%  plano aberto {res['aberto']:5.1f}%  trocas erradas {res['trocas_erradas']:2d}"
-              + (f"  terço {res['terco']:5.1f}%" if "terco" in res else "") + f"  ({rows[-1]['s']} s)", flush=True)
-    if rows:
+              + (f"  terço {res['terco']:5.1f}%" if "terco" in res else "") + f"  ({res['s']} s)", flush=True)
+    if rows and not quiet:
         tot = sum(r["amostras"] for r in rows)
         avg = sum(r["certo"] * r["amostras"] for r in rows) / max(1, tot)
         tw = sum(r["amostras_aberto"] for r in rows)
         aw = sum(r["aberto"] * r["amostras_aberto"] for r in rows) / max(1, tw)
         print(f"{'TOTAL':20s} certo {avg:5.1f}%  plano aberto {aw:5.1f}%  trocas erradas {sum(r['trocas_erradas'] for r in rows):2d}")
     return rows
+
+
+def summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    tot = sum(r["amostras"] for r in rows)
+    tw = sum(r["amostras_aberto"] for r in rows)
+    th = [r["terco"] for r in rows if "terco" in r]
+    return {"certo": round(sum(r["certo"] * r["amostras"] for r in rows) / max(1, tot), 1),
+            "aberto": round(sum(r["aberto"] * r["amostras_aberto"] for r in rows) / max(1, tw), 1),
+            "trocas_erradas": sum(r["trocas_erradas"] for r in rows),
+            "terco": round(sum(th) / len(th), 1) if th else 0.0}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -197,6 +221,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--jobs", required=True, type=Path)
     ap.add_argument("--only", nargs="*")
     ap.add_argument("--json", type=Path)
+    ap.add_argument("--etapas", action="store_true", help="mede o detector etapa por etapa (cumulativo)")
+    ap.add_argument("--workers", type=int, default=4)
     a = ap.parse_args(argv)
     if a.cmd == "build":
         for item in json.loads(SPEC.read_text(encoding="utf-8"))["cases"]:
@@ -207,7 +233,19 @@ def main(argv: list[str] | None = None) -> int:
             (FIXTURES / name).write_text(json.dumps(case, ensure_ascii=False, indent=1), encoding="utf-8")
             print(f"{name}: {len(case['checks'])} amostras", flush=True)
         return 0
-    rows = run(a.jobs, a.only)
+    if a.etapas:
+        from .framing import STEPS
+        table = []
+        for i in range(len(STEPS) + 1):
+            rows = run(a.jobs, a.only, ",".join(STEPS[:i]), a.workers, quiet=True)
+            table.append({"etapa": STEPS[i - 1] if i else "antes", **summary(rows), "cortes": rows})
+            t = table[-1]
+            print(f"{t['etapa']:12s} certo {t['certo']:5.1f}%  plano aberto {t['aberto']:5.1f}%  "
+                  f"trocas erradas {t['trocas_erradas']:2d}  terço {t['terco']:5.1f}%", flush=True)
+        if a.json:
+            a.json.write_text(json.dumps(table, ensure_ascii=False, indent=1), encoding="utf-8")
+        return 0
+    rows = run(a.jobs, a.only, None, a.workers)
     if a.json:
         a.json.write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8")
     return 0
