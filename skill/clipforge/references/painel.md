@@ -1,6 +1,6 @@
 # O painel de revisão
 
-Abre com `CF panel --job-dir <job>` (segundo plano; imprime o link, normalmente http://localhost:8765/).
+Abre com `CF panel --job-dir <job>` (segundo plano; imprime o link, normalmente http://127.0.0.1:8765/).
 É ali que o usuário decide. Você só manda o link e explica, se ele perguntar.
 
 ## Tela

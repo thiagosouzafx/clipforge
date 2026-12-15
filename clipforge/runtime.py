@@ -4,6 +4,8 @@ from contextlib import contextmanager
 import hashlib
 import json
 import os
+import socket
+import sys
 import time
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -54,18 +56,78 @@ def write_json(path, value):
             temporary.unlink(missing_ok=True)
 
 
+def pid_alive(pid):
+    """O processo ainda existe? (Windows e macOS/Linux, sem dependência nova.)"""
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if pid <= 0:
+        return False
+    if sys.platform == "win32":
+        import ctypes
+        from ctypes import wintypes
+
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.OpenProcess.restype = wintypes.HANDLE
+        handle = kernel.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return ctypes.get_last_error() == 5  # acesso negado = existe, de outro usuário
+        try:
+            code = wintypes.DWORD()
+            ok = kernel.GetExitCodeProcess(handle, ctypes.byref(code))
+            return not ok or code.value == 259  # STILL_ACTIVE
+        finally:
+            kernel.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def stale_lock(path):
+    """Motivo para apagar a trava, ou None se ela ainda vale. Só limpa trava desta máquina: numa pasta de rede
+    compartilhada, o PID de outro computador não diz nada aqui."""
+    try:
+        info = json.loads(Path(path).read_text(encoding="utf-8") or "{}")
+    except (OSError, ValueError):
+        info = None
+    if not isinstance(info, dict) or "pid" not in info:
+        # Vazia ou ilegível: o processo morreu entre criar e escrever. Espera um pouco antes de decidir.
+        try:
+            age = time.time() - Path(path).stat().st_mtime
+        except OSError:
+            return None
+        return "trava vazia" if age > 60 else None
+    if info.get("host") not in (None, socket.gethostname()):
+        return None
+    if pid_alive(info["pid"]):
+        return None
+    return f"o processo {info['pid']} que a criou não existe mais"
+
+
 @contextmanager
 def operation_lock(path):
-    """A killed process leaves a visible lock which must be investigated."""
+    """Trava de operação. Se o processo que a criou morreu (render cancelado, PC desligado), ela é apagada sozinha."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        handle = path.open("x", encoding="utf-8")
-    except FileExistsError as error:
-        raise ValueError(f"Operação bloqueada por {path}. Confira o processo registrado antes de remover o lock.") from error
+    for attempt in range(2):
+        try:
+            handle = path.open("x", encoding="utf-8")
+            break
+        except FileExistsError as error:
+            why = stale_lock(path) if attempt == 0 else None
+            if not why:
+                raise ValueError(f"Operação bloqueada por {path}. Confira o processo registrado antes de remover o lock.") from error
+            print(f"[trava] {path.name} apagada: {why}.", file=sys.stderr)
+            path.unlink(missing_ok=True)
     try:
         with handle:
-            json.dump({"pid": os.getpid()}, handle)
+            json.dump({"pid": os.getpid(), "host": socket.gethostname(),
+                       "since": time.strftime("%Y-%m-%dT%H:%M:%S")}, handle)
         yield
     finally:
         path.unlink(missing_ok=True)

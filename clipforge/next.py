@@ -326,8 +326,9 @@ def instructions(state: dict, job: Path) -> dict:
     if phase == "approve":
         return {
             "step": "aprovação do usuário",
-            "do": "Rode 'panel' (abre em segundo plano e devolve o link). Mande o link ao usuário: ele ajusta, aprova e "
-                  "renderiza cada corte no painel. Espere ele voltar e então rode 'next'. Não aprove nada por ele.",
+            "do": "O painel já está aberto: mande ao usuário o link de 'painel.url' (se 'painel' não veio ou deu erro, rode "
+                  "'panel'). Ele ajusta, aprova e renderiza cada corte no painel. Espere ele voltar e então rode 'next'. "
+                  "Não aprove nada por ele.",
             "panel": f"{cf} panel --job-dir {j}",
             "next": again, **more,
         }
@@ -406,6 +407,13 @@ def main(argv=None) -> int:
             raise SystemExit(f"Produção não concluiu todos os cortes. Veja {log.as_posix()}")
 
     out = {"job": job.as_posix(), "ran": done, **state, **instructions(state, job)}
+    if state["phase"] in ("approve", "produce", "adjust") and not os.environ.get("CLIPFORGE_NO_PANEL"):
+        # Nessas fases o usuário trabalha no painel: se ele caiu (terminal fechado, PC reiniciado), sobe de novo.
+        from clipforge.cli import ensure_panel
+        try:
+            out["painel"] = ensure_panel(job)
+        except Exception as err:  # o painel é conveniência: o next nunca falha por causa dele
+            out["painel"] = {"ok": False, "error": str(err)[:300]}
     print(json.dumps(out, ensure_ascii=False, indent=1))
     return 0
 

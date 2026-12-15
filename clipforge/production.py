@@ -1,6 +1,7 @@
 """Inspect, render and resume an explicitly approved Remotion batch."""
 
 import argparse
+from contextlib import contextmanager
 import json
 import os
 import re
@@ -32,6 +33,48 @@ from .hardware import (calibrate, calibrated_concurrency, encoder_args, master_g
                        export_signature, remotion_flags, remotion_quality_flags, summary as hardware_summary)
 from .joins import joins_of, video_ranges
 from .runtime import digest, file_identity, file_sha256, operation_lock, read_json, write_json
+
+
+# Versão da saída do render. Suba à mão SÓ quando uma mudança de código muda o vídeo de cortes que já existem
+# (layout, legenda, cor, áudio). Refatorar, corrigir erro ou acelerar não muda: deixe como está e nada é refeito.
+RENDER_VERSION = 1
+
+
+def render_data(item):
+    """Dados que definem o vídeo de um corte, sem caminhos de mídia (que mudam a cada execução)."""
+    props = dict(item["props"])
+    for key in ("videoSrc", "proxyHeadroomStart", "proxyHeadroomEnd", "showHud", "humanDecision", "sfxSrc", "mattingOverlays"):
+        props.pop(key, None)
+    return digest({"composition": item["composition"], "entry": item.get("entry", "remotion/index.ts"), "props": props})
+
+
+def legacy_render(previous, trusted_path):
+    """Render feito antes da chave por dados (sem render_version) que ainda vale: o corte estava renderizado e
+    aprovado antes deste lote e o MP4 é o mesmo registrado. Assim, atualizar o código não refaz o que já saiu."""
+    if previous.get("render_version") or previous.get("status") != "passed" or not trusted_path:
+        return None
+    artifact = Path(previous.get("artifact") or "")
+    if not artifact.is_file() or Path(trusted_path).resolve() != artifact.resolve():
+        return None
+    return artifact if previous.get("sha256") == file_sha256(artifact) else None
+
+
+@contextmanager
+def job_temp(job_dir):
+    """Temporários do Remotion e do Chromium numa pasta do job: dois lotes não disputam a mesma pasta e limpar o
+    job limpa tudo."""
+    folder = work(job_dir, "tmp")
+    folder.mkdir(parents=True, exist_ok=True)
+    saved = {k: os.environ.get(k) for k in ("TEMP", "TMP", "TMPDIR")}
+    os.environ.update({k: str(folder) for k in saved})
+    try:
+        yield folder
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
 
 
 def probe(path):
@@ -212,13 +255,18 @@ _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 # Falha intermitente do extrator de quadros do Remotion (o processo "compositor" fecha no meio do render):
 # não depende do corte; refazer costuma passar.
 _TRANSIENT = ("Could not extract frame from compositor", "Request closed", "was called but not cleared after",
-              "Target closed", "Session closed", "Compositor exited")
+              "Target closed", "Session closed", "Compositor exited",
+              # O Chromium não abriu a tempo (o Remotion espera 25 s, fixo): PC ocupado ou antivírus.
+              "while trying to connect to the browser", "Failed to launch the browser", "Browser closed")
 
 
 def friendly_failure(tail: str) -> str:
     """Motivo de falha legível (sem cores ANSI nem pilha de código) para o painel e o log."""
     text = _ANSI.sub("", tail)
     frame = re.search(r"rendering frame (\d+)", text)
+    if "connect to the browser" in text or "launch the browser" in text or "Browser closed" in text:
+        return ("O navegador do render (Chromium) não abriu a tempo: o computador estava ocupado. Já tentei de novo "
+                "sozinho; se persistir, feche programas pesados e renderize de novo.")
     if any(t in text for t in _TRANSIENT):
         at = f" no quadro {frame.group(1)}" if frame else ""
         return (f"O Remotion travou ao ler o vídeo{at} (falha intermitente do extrator de quadros, não do corte). "
@@ -230,7 +278,23 @@ def friendly_failure(tail: str) -> str:
 
 def is_transient_failure(error: Exception) -> bool:
     text = str(error)
-    return "extrator de quadros" in text or any(t in text for t in _TRANSIENT)
+    return "extrator de quadros" in text or "Chromium) não abriu" in text or any(t in text for t in _TRANSIENT)
+
+
+def with_retries(run, log, progress=None, attempts=3):
+    """Roda run(attempt) e repete falhas intermitentes (Chromium que não abre, extrator de quadros) com menos
+    instâncias e prazo maior. Outras falhas sobem na hora."""
+    for attempt in range(attempts):
+        try:
+            return run(attempt)
+        except ValueError as err:
+            if attempt == attempts - 1 or not is_transient_failure(err):
+                raise
+            with Path(log).open("a", encoding="utf-8") as fh:
+                fh.write(f"[retry] tentativa {attempt + 2} após falha intermitente do Remotion" + chr(10))
+            if progress:
+                progress.stage(f"tentando de novo ({attempt + 2}/{attempts})")
+            time.sleep(3 * (attempt + 1))
 
 
 def archive_delivery(dest: Path, old: Path) -> None:
@@ -576,9 +640,11 @@ def export_shortform_cover(runner, entry, composition, props, cover, frame, publ
     (grade do perfil). Mesmo enquadramento, zoom e estilo do vídeo; sem legenda, sem animação."""
     write_json(props_path, {**props, "coverMode": True})
     temporary = cover.with_suffix(".part.png")
-    logged_run([*runner, "still", entry, composition, str(temporary), "--props", str(props_path), f"--frame={int(frame)}",
-                "--image-format=png", "--public-dir", str(public_dir), "--browser-executable", str(chromium),
-                *[f for f in remotion_flags(workspace) if f.startswith("--gl=")], "--overwrite"], workspace, log)
+    with_retries(lambda attempt: logged_run(
+        [*runner, "still", entry, composition, str(temporary), "--props", str(props_path), f"--frame={int(frame)}",
+         "--image-format=png", "--public-dir", str(public_dir), "--browser-executable", str(chromium),
+         *[f for f in remotion_flags(workspace, safer=attempt) if f.startswith(("--gl=", "--timeout="))], "--overwrite"],
+        workspace, log), log)
     temporary.replace(cover)
 
 
@@ -676,7 +742,15 @@ def isolated_public_dir(workspace, plan_path, namespace, key, master, extra_file
     return target
 
 
-def run_batch(plan_path, spec_path, workspace, execute=False, bind=False, browser=None, repair=False):
+def run_batch(plan_path, spec_path, workspace, execute=False, bind=False, browser=None, repair=False, trusted=None):
+    """trusted = {id do corte: render_path} dos cortes que estavam renderizados e aprovados antes deste lote."""
+    if execute:
+        with job_temp(Path(plan_path).resolve().parent):
+            return _run_batch(plan_path, spec_path, workspace, execute, bind, browser, repair, trusted or {})
+    return _run_batch(plan_path, spec_path, workspace, execute, bind, browser, repair, trusted or {})
+
+
+def _run_batch(plan_path, spec_path, workspace, execute, bind, browser, repair, trusted):
     workspace = Path(workspace).resolve()
     plan_path = Path(plan_path).resolve()
     plan = read_json(plan_path)
@@ -769,12 +843,11 @@ def run_batch(plan_path, spec_path, workspace, execute=False, bind=False, browse
                         matte_assets.append((m_path, ov["matteSrc"]))
                         valid_overlays.append(ov)
             mattes_sig = [file_sha256(p) for p, _ in matte_assets] if matte_assets else None
-            key = digest({"snapshot": authorization.snapshot_sha256, "presentation": signature,
+            # Chave por DADOS do corte (+ RENDER_VERSION). Código do ClipForge, do Remotion e do Chromium não
+            # entram: atualizar o programa não refaz cortes prontos.
+            key = digest({"snapshot": authorization.snapshot_sha256, "data": render_data(item),
                           "source": source_hash, "sfx": sfx_sig, "mattes": mattes_sig,
-                          "export": export_signature(workspace),
-                          "engine": file_sha256(Path(__file__)),
-                          "finishing": file_sha256(Path(__file__).with_name("finishing.py")),
-                          "runtime": [file_identity(runtime[1]), file_identity(runtime[2])]})
+                          "export": export_signature(workspace), "render_version": RENDER_VERSION})
             # Tudo técnico em _trabalho/renders-tecnico; a entrega (entrega/) recebe links dos aprovados.
             technical = work(plan_path.parent, "renders-tecnico")
             technical.mkdir(parents=True, exist_ok=True)
@@ -785,6 +858,12 @@ def run_batch(plan_path, spec_path, workspace, execute=False, bind=False, browse
                 output = technical / output.name
             cover = output.with_suffix(".png")
             previous = state["clips"].get(clip["id"], {})
+            old = legacy_render(previous, trusted.get(clip["id"]))
+            if old is not None:
+                output, cover = old, old.with_suffix(".png")
+                previous.update(key=key, render_version=RENDER_VERSION, artifact=str(old))
+                state["clips"][clip["id"]] = previous
+                write_json(state_path, state)
             presentation = clip.get("presentation", {})
             transcript_path = plan_path.parent / "transcript.json"
             transcript_data = read_json(transcript_path) if transcript_path.is_file() else None
@@ -971,19 +1050,10 @@ def run_batch(plan_path, spec_path, workspace, execute=False, bind=False, browse
                     render_cmd = [node, str(cli), "render", entry, item["composition"], str(visual_render),
                                   "--props", str(props_path), *remotion_quality_flags(workspace), "--overwrite",
                                   "--public-dir", str(render_public), "--browser-executable", str(chromium)]
-                    for attempt in range(3):
-                        try:
-                            progress_run([*render_cmd, *remotion_flags(workspace, safer=attempt)], workspace, log, progress)
-                            break
-                        except ValueError as err:
-                            if attempt == 2 or not is_transient_failure(err):
-                                raise
-                            # Falha intermitente do extrator de quadros: refaz com menos instâncias, cache menor e
-                            # prazo maior por quadro.
-                            with Path(log).open("a", encoding="utf-8") as fh:
-                                fh.write(f"[retry] tentativa {attempt + 2} após falha intermitente do Remotion" + chr(10))
-                            if progress:
-                                progress.stage(f"tentando de novo ({attempt + 2}/3)")
+                    # Falha intermitente (Chromium que não abre, extrator de quadros): refaz com menos instâncias,
+                    # cache menor e prazo maior por quadro.
+                    with_retries(lambda attempt: progress_run(
+                        [*render_cmd, *remotion_flags(workspace, safer=attempt)], workspace, log, progress), log, progress)
                     if progress:
                         progress.stage("áudio")
                     assemble_master_audio(
@@ -1016,9 +1086,10 @@ def run_batch(plan_path, spec_path, workspace, execute=False, bind=False, browse
                     if not qc["passed"]:
                         raise ValueError(f"Falha de QC numérico: {'; '.join(qc['blockers'])}")
                 else:
-                    logged_run([node, str(cli), "render", entry, item["composition"], str(output),
-                                "--props", str(props_path), *remotion_quality_flags(workspace), *remotion_flags(workspace), "--overwrite",
-                                "--public-dir", str(render_public), "--browser-executable", str(chromium)], workspace, log)
+                    with_retries(lambda attempt: logged_run(
+                        [node, str(cli), "render", entry, item["composition"], str(output), "--props", str(props_path),
+                         *remotion_quality_flags(workspace), *remotion_flags(workspace, safer=attempt), "--overwrite",
+                         "--public-dir", str(render_public), "--browser-executable", str(chromium)], workspace, log), log)
                     qc = validate_video(output, duration, 1080, 1920)
                 if material(workspace, item) != signature or file_identity(source) != current_source:
                     raise ValueError("Fonte ou composição mudou durante a execução.")
@@ -1037,6 +1108,7 @@ def run_batch(plan_path, spec_path, workspace, execute=False, bind=False, browse
                         export_cover(output, cover, workspace, log)
                     state["clips"][clip["id"]]["cover_sha256"] = file_sha256(cover)
                 state["clips"][clip["id"]].update(status="passed", sha256=file_sha256(output), qc=qc,
+                                                   render_version=RENDER_VERSION,
                                                    real_media=video_metadata_has_real_file,
                                                    master=str(master), master_identity=file_identity(master))
                 mark_rendered(plan_path, clip["id"], authorization.snapshot_sha256, output)
@@ -1068,6 +1140,8 @@ def run_batch(plan_path, spec_path, workspace, execute=False, bind=False, browse
                 delivery = organize_delivery(plan_path, dest, clip_ids=ids,
                                              manifest_dir=work(plan_path.parent, "render") / f"entrega-{revision}")
                 result.update(delivery=delivery["directory"], publication=delivery["publication"])
+                if delivery.get("warnings"):
+                    result["warnings"] = delivery["warnings"]
             except OSError as error:
                 # Os renders estão prontos e no cache; só a montagem da pasta falhou. "Tentar de novo" refaz em segundos.
                 result.update(status="failed", error=(
@@ -1144,11 +1218,14 @@ def produce_shortform_batch(
     spec_path = job_dir / "spec-shortform.json"
     build_spec(plan_path, None, spec_path, list(sorted(targets)), shortform=True)
     # Atualiza vínculo de assinatura dos ativos caso o estilo/camada tenha mudado após aprovação na UI, preservando decisão se já aprovado
+    before = [c for c in read_json(plan_path).get("clips", []) if c["id"] in targets]
     pre_decisions = {
         c["id"]: (c.get("human_decision"), c.get("human_approval_version"), c.get("human_editorial_approval"))
-        for c in read_json(plan_path).get("clips", [])
-        if c["id"] in targets
+        for c in before
     }
+    # O bind abaixo zera render_status; guarde antes quais já estavam prontos (vale para renders sem a chave nova).
+    trusted = {c["id"]: c["render_path"] for c in before
+               if c.get("render_status") == "passed" and c.get("human_decision") == "approved" and c.get("render_path")}
     run_batch(plan_path, spec_path, ws, execute=False, bind=True, repair=repair)
     # Restaura aprovação explícita apenas nos cortes já marcados como approved na UI/chat antes do bind
     bound_plan = read_json(plan_path)
@@ -1162,7 +1239,7 @@ def produce_shortform_batch(
             c["approval_snapshot_sha256"] = calculate_approval_snapshot(bound_plan, c)
     Gatekeeper().validator.validate(bound_plan)
     write_json(plan_path, bound_plan)
-    return run_batch(plan_path, spec_path, ws, execute=True, bind=False, browser=browser)
+    return run_batch(plan_path, spec_path, ws, execute=True, bind=False, browser=browser, trusted=trusted)
 
 
 def main():

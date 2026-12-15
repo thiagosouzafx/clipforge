@@ -77,10 +77,10 @@ def panel(args: list[str]) -> int:
                 a.port = port
                 break
             if _served_job(port) == job.name:
-                print(json.dumps({"ok": True, "url": f"http://localhost:{port}/",
+                print(json.dumps({"ok": True, "url": f"http://127.0.0.1:{port}/",
                                   "note": "painel deste job já estava aberto"}, ensure_ascii=False))
                 return 0
-    url = f"http://localhost:{a.port}/"
+    url = f"http://127.0.0.1:{a.port}/"  # localhost pode cair no IPv6 (::1) e o painel só escuta no IPv4
     if a.restart and _port_open(a.port):
         _kill_port(a.port)
     logs = work(job, "logs")
@@ -100,6 +100,20 @@ def panel(args: list[str]) -> int:
     print(json.dumps({"ok": False, "error": f"painel não abriu; veja {logs / 'review_panel.err.log'}"},
                      ensure_ascii=False))
     return 1
+
+
+def ensure_panel(job: Path, port: int = 8765) -> dict:
+    """Painel deste job no ar (abre ou reabre em segundo plano, fora do terminal). Devolve {"ok", "url"} ou o erro."""
+    import contextlib
+    import io
+
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        code = panel(["--job-dir", str(job), "--port", str(port)])
+    try:
+        return json.loads(buf.getvalue().strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        return {"ok": code == 0}
 
 
 def _served_job(port: int) -> str | None:

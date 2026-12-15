@@ -49,6 +49,20 @@ def publication_item(clip, filename):
     }
 
 
+def make_cover(video, cover, frame, fps=30):
+    """Capa que faltou: o quadro do corte (sem o hook diagramado) tirado do próprio MP4. True se deu certo."""
+    import subprocess
+    temporary = Path(cover).with_suffix('.part.png')
+    try:
+        subprocess.run(['ffmpeg', '-v', 'error', '-y', '-ss', f'{max(0, int(frame)) / fps:.3f}', '-i', str(video),
+                        '-frames:v', '1', '-update', '1', str(temporary)], check=True, capture_output=True, timeout=120)
+        temporary.replace(cover)
+        return True
+    except (OSError, subprocess.SubprocessError):
+        temporary.unlink(missing_ok=True)
+        return False
+
+
 def organize_delivery(plan_path, output_dir, clip_ids=None, exclude_ids=None, include_all_texts=False, manifest_dir=None):
     plan_path = Path(plan_path).resolve()
     output_dir = Path(output_dir).resolve()
@@ -67,6 +81,7 @@ def organize_delivery(plan_path, output_dir, clip_ids=None, exclude_ids=None, in
     filenames = []
     publication_items = []
     records = []
+    warnings = []
     for clip in clips:
         source = Path(clip.get('render_path', '')).resolve()
         if not source.is_file():
@@ -76,9 +91,12 @@ def organize_delivery(plan_path, output_dir, clip_ids=None, exclude_ids=None, in
         cover = source.with_suffix('.png')
         expects_cover = 'coverFrame' in clip.get('presentation', {})
         if expects_cover and not cover.is_file():
-            raise ValueError(f"{clip['id']}: capa do render aprovado ausente.")
+            if make_cover(source, cover, clip['presentation'].get('coverFrame') or 45):
+                warnings.append(f"{clip['id']}: a capa faltava; usei o quadro escolhido do vídeo, sem o hook na capa.")
+            else:
+                warnings.append(f"{clip['id']}: a capa faltava e não consegui gerar; o vídeo foi entregue sem capa.")
         method = link_or_copy(source, target)
-        if expects_cover or cover.is_file():
+        if cover.is_file():
             link_or_copy(cover, target.with_suffix('.png'))
         filenames.append(filename)
         publication_items.append(publication_item(clip, filename))
@@ -105,7 +123,7 @@ def organize_delivery(plan_path, output_dir, clip_ids=None, exclude_ids=None, in
     return {'status': 'created', 'count': len(records), 'directory': str(output_dir),
             'publication': str(publication),
             'all_publication': str(all_publication) if all_publication else None,
-            'manifest': str(manifest), 'clips': records}
+            'manifest': str(manifest), 'clips': records, **({'warnings': warnings} if warnings else {})}
 
 
 def main():

@@ -23,7 +23,7 @@ import yaml
 
 from .jobpaths import work
 from .caption_director import export_shortform_caption_data, extract_output_words_from_clip
-from .gatekeeper import Gatekeeper, editorial_digest
+from .gatekeeper import Gatekeeper, editorial_digest, calculate_approval_snapshot
 from .nle_session import (
     HOOK_MODEL_TO_SHORTFORM,
     SHORTFORM_TO_CLIPFORGE_CAP,
@@ -306,6 +306,31 @@ def _frame(t: float) -> float:
     return round(round(float(t) * FPS) / FPS, 6)
 
 
+# Ajustes só de imagem: não mudam o que é falado, as bordas nem as palavras. Com eles a aprovação do usuário
+# continua valendo; só o render fica por refazer. Qualquer outra chave (hook, ênfases, estilo de edição, palavras,
+# trechos) derruba a aprovação, como antes.
+TECHNICAL_KEYS = frozenset({"textStyle", "zoom", "shortformStyle", "framingLocks", "coverFrame", "captionPreset",
+                            "joins", "scenes", "staticCameraX"})
+
+
+def technical_only(ranges: Any, presentation: dict[str, Any] | None, fields: dict[str, Any] | None) -> bool:
+    return ranges is None and not fields and bool(presentation) and set(presentation) <= TECHNICAL_KEYS
+
+
+def _keep_approval(plan: dict[str, Any], clip: dict[str, Any]) -> bool:
+    """Ajuste técnico num corte aprovado: a decisão fica, o render volta a pendente e a impressão da aprovação é
+    recalculada para o conteúdo novo (o portão do render confere essa impressão)."""
+    if clip.get("human_decision") != "approved":
+        return False
+    clip["render_status"] = "not_started"
+    for k in ("render_path", "preview_path"):
+        clip.pop(k, None)
+    clip["human_approval_version"] = clip["version"]
+    clip.pop("approval_snapshot_sha256", None)
+    clip["approval_snapshot_sha256"] = calculate_approval_snapshot(plan, clip)
+    return True
+
+
 def _invalidate_approval(clip: dict[str, Any]) -> bool:
     was = clip.get("human_decision") == "approved"
     clip["human_decision"] = "pending"
@@ -414,7 +439,8 @@ def save_clip(
         clip["presentation"] = pres
         if fields:
             clip.update(fields)
-        was_approved = _invalidate_approval(clip) if user_edit else False
+        kept = user_edit and technical_only(ranges, presentation, fields) and _keep_approval(plan, clip)
+        was_approved = _invalidate_approval(clip) if user_edit and not kept else False
         if ranges is not None:
             _refresh_editorial_approval(plan, clip, "Bordas ajustadas pelo usuário no painel.")
         Gatekeeper().validator.validate(plan)
@@ -430,7 +456,7 @@ def save_clip(
             meta["edited_at"] = _now()
             meta["edited_after_approval"] = was_approved or bool(meta.get("edited_after_approval"))
         save_meta(job, cid, meta)
-    return {"ok": True, "clip_id": cid, "was_approved": was_approved}
+    return {"ok": True, "clip_id": cid, "was_approved": was_approved, **({"approval_kept": True} if kept else {})}
 
 
 # --------------------------------------------------------------------------- reabrir corte renderizado
