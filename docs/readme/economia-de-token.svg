@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1020 360" width="1020" height="360" font-family="Inter, 'Segoe UI', -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif">
+<rect width="1020" height="360" rx="22" fill="#0D0E12"/>
+<text x="40" y="52" font-size="22" font-weight="700" fill="#F2F3F5">Um vídeo de 95 minutos, do jeito que a IA enxerga</text>
+<text x="40" y="80" font-size="14.5" fill="#9AA0AC">Tamanho real dos arquivos de um job. A curadoria lê o mapa inteiro e puxa o texto literal só dos trechos que escolheu.</text>
+<text x="40" y="136" font-size="17" font-weight="700" fill="#F2F3F5" font-family="ui-monospace, SFMono-Regular, Consolas, monospace">transcript.json</text>
+<text x="40" y="157" font-size="13.5" fill="#9AA0AC">texto + tempo de cada palavra</text>
+<rect x="300" y="120" width="560" height="34" rx="8" fill="#1A1D24"/>
+<rect x="300" y="120" width="560.0" height="34" rx="8" fill="#4B5160"/>
+<text x="876" y="143" font-size="17" font-weight="700" fill="#F2F3F5">3,7 MB</text>
+<text x="40" y="198" font-size="17" font-weight="700" fill="#F2F3F5" font-family="ui-monospace, SFMono-Regular, Consolas, monospace">Texto corrido</text>
+<text x="40" y="219" font-size="13.5" fill="#9AA0AC">só as palavras</text>
+<rect x="300" y="182" width="560" height="34" rx="8" fill="#1A1D24"/>
+<rect x="300" y="182" width="12.0" height="34" rx="8" fill="#6B7280"/>
+<text x="876" y="205" font-size="17" font-weight="700" fill="#F2F3F5">78 KB</text>
+<text x="40" y="260" font-size="17" font-weight="700" fill="#F2F3F5" font-family="ui-monospace, SFMono-Regular, Consolas, monospace">map.md</text>
+<text x="40" y="281" font-size="13.5" fill="#9AA0AC">o que o curador lê inteiro</text>
+<rect x="300" y="244" width="560" height="34" rx="8" fill="#1A1D24"/>
+<rect x="300" y="244" width="6.0" height="34" rx="8" fill="#A78BFA"/>
+<text x="876" y="267" font-size="17" font-weight="700" fill="#A78BFA">10 KB</text>
+<text x="40" y="332" font-size="14.5" fill="#9AA0AC">O mapa é <tspan fill="#A78BFA" font-weight="700">0,3%</tspan> do arquivo bruto e <tspan fill="#A78BFA" font-weight="700">~13%</tspan> do texto corrido. Nos 6 vídeos já processados a proporção ficou entre 12% e 18%.</text>
+</svg>
