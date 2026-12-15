@@ -409,6 +409,7 @@ def _follow(samples: list[tuple[float, list[dict[str, Any]]]]) -> list[tuple[flo
     pts: list[tuple[float, float, float, bool]] = []
     cur: float | None = None
     rival_since: float | None = None
+    acquired = -1e9  # início do plano: a primeira escolha ainda é insegura
     for t, ds in samples:
         ds = _extras_out(ds)
         if not ds:
@@ -420,6 +421,9 @@ def _follow(samples: list[tuple[float, list[dict[str, Any]]]]) -> list[tuple[flo
         pick, cut = same, False
         if same is None:
             pick, cut, rival_since = best, cur is not None, None
+            acquired = t if cur is None else acquired
+        elif best is not same and t - acquired < 3.0 and score(best, ds) >= 1.2 * score(same, ds):
+            pick, cut, rival_since = best, True, None  # começo do plano, escolha ainda insegura: corrige já
         elif best is not same and score(best, ds) >= 1.4 * score(same, ds):
             rival_since = t if rival_since is None else rival_since
             if t - rival_since >= SWITCH_SEC:

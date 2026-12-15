@@ -10,10 +10,10 @@
 | + voz (boca acompanhando o áudio)         | 86,2% | 80,2%        | 26             | — desligada    |
 | + só o que fica no corte editado          | 86,7% | 81,0%        | 24             | 0%             |
 | + troca só depois de 1,2 s                | 88,0% | 83,2%        | 17             | 0%             |
-| + figurantes, pessoa principal no palco, olhar | 91,6% | 86,5%   | 13             | 17,9%          |
+| + figurantes, pessoa principal no palco, olhar | 91,6% | 86,6%   | 13             | 17,9%          |
 
 Culto 30 (pregador andando entre a banda): 54% → 83,5%, trocas erradas 4 → 0.
-Culto 31 (entrevista no meio do povo): 86,9%, trocas erradas 1 (era 86,9% / 1).
+Culto 31 (entrevista no meio do povo): 86,9% → 91,8%, trocas erradas 1.
 
 O que não melhorou e por quê:
 - "voz": o áudio do podcast é uma mistura só; sem separar quem fala (diarização) a correlação boca × energia não

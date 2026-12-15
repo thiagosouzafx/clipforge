@@ -7,17 +7,17 @@
   "amostras_aberto": 136,
   "trocas": 0,
   "amostras": 139,
-  "s": 112.0
+  "s": 100.6
  },
  {
   "corte": "2026 clip-31",
-  "certo": 86.9,
+  "certo": 91.8,
   "trocas_erradas": 1,
-  "aberto": 86.9,
+  "aberto": 91.8,
   "amostras_aberto": 61,
   "trocas": 2,
   "amostras": 61,
-  "s": 52.4
+  "s": 48.5
  },
  {
   "corte": "kenya clip-04",
@@ -27,17 +27,17 @@
   "amostras_aberto": 62,
   "trocas": 1,
   "amostras": 98,
-  "s": 95.7
+  "s": 92.2
  },
  {
   "corte": "kenya clip-05",
-  "certo": 98.3,
+  "certo": 96.5,
   "trocas_erradas": 0,
-  "aberto": 100.0,
+  "aberto": 96.8,
   "amostras_aberto": 62,
-  "trocas": 1,
+  "trocas": 2,
   "amostras": 115,
-  "s": 109.6
+  "s": 103.1
  },
  {
   "corte": "kenya clip-06",
@@ -47,7 +47,7 @@
   "amostras_aberto": 89,
   "trocas": 0,
   "amostras": 89,
-  "s": 81.7
+  "s": 80.3
  },
  {
   "corte": "kenya clip-27",
@@ -57,7 +57,7 @@
   "amostras_aberto": 88,
   "trocas": 4,
   "amostras": 134,
-  "s": 126.9
+  "s": 114.0
  },
  {
   "corte": "mestre clip-16",
@@ -68,7 +68,7 @@
   "trocas": 1,
   "amostras": 164,
   "terco": 17.9,
-  "s": 134.4
+  "s": 120.9
  },
  {
   "corte": "renan clip-01",
@@ -78,7 +78,7 @@
   "amostras_aberto": 136,
   "trocas": 6,
   "amostras": 195,
-  "s": 177.9
+  "s": 163.6
  },
  {
   "corte": "renan clip-04",
@@ -88,7 +88,7 @@
   "amostras_aberto": 88,
   "trocas": 3,
   "amostras": 89,
-  "s": 112.2
+  "s": 104.1
  },
  {
   "corte": "renan clip-09",
@@ -98,7 +98,7 @@
   "amostras_aberto": 36,
   "trocas": 5,
   "amostras": 41,
-  "s": 146.3
+  "s": 127.2
  },
  {
   "corte": "renan clip-14",
@@ -108,7 +108,7 @@
   "amostras_aberto": 6,
   "trocas": 1,
   "amostras": 86,
-  "s": 74.0
+  "s": 61.8
  },
  {
   "corte": "renan clip-19",
@@ -118,7 +118,7 @@
   "amostras_aberto": 70,
   "trocas": 1,
   "amostras": 92,
-  "s": 85.5
+  "s": 76.1
  },
  {
   "corte": "renan clip-25",
@@ -128,7 +128,7 @@
   "amostras_aberto": 40,
   "trocas": 3,
   "amostras": 144,
-  "s": 118.0
+  "s": 109.2
  },
  {
   "corte": "vinicius clip-06",
@@ -138,7 +138,7 @@
   "amostras_aberto": 69,
   "trocas": 3,
   "amostras": 156,
-  "s": 137.5
+  "s": 127.7
  },
  {
   "corte": "vinicius clip-08",
@@ -148,7 +148,7 @@
   "amostras_aberto": 78,
   "trocas": 6,
   "amostras": 157,
-  "s": 137.7
+  "s": 119.0
  },
  {
   "corte": "vinicius clip-10",
@@ -158,7 +158,7 @@
   "amostras_aberto": 33,
   "trocas": 3,
   "amostras": 111,
-  "s": 92.4
+  "s": 85.2
  },
  {
   "corte": "vinicius clip-15",
@@ -168,6 +168,6 @@
   "amostras_aberto": 173,
   "trocas": 0,
   "amostras": 173,
-  "s": 88.3
+  "s": 69.9
  }
 ]
