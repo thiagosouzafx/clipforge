@@ -123,6 +123,7 @@ def validate(job: Path) -> dict:
     if plan is None:
         return {"ok": False, "errors": {"edit-plan.json": ["ausente"]}}
     errors: dict[str, list[str]] = {}
+    warnings: dict[str, list[str]] = {}
     schema_errs = [f"{'/'.join(map(str, e.absolute_path)) or '<raiz>'}: {e.message[:200]}"
                    for e in Gatekeeper().validator.iter_errors(plan)]
     if schema_errs:
@@ -135,6 +136,16 @@ def validate(job: Path) -> dict:
     for clip in plan.get("clips", []):
         if clip.get("status") == "withdrawn":
             continue
+        from clipforge.jobpaths import launcher
+        from clipforge.scene_framing import scenes_problem
+        framing = scenes_problem(clip)
+        if framing:
+            # Aviso, não erro: o render ignora esses planos e usa o automático. Não vai para a curadoria.
+            num = str(clip.get("id", "?")).split("-")[1] if str(clip.get("id", "")).count("-") else clip.get("id")
+            warnings[clip.get("id", "?")] = [
+                f"enquadramento: {framing}; o render ignora esses planos e usa o automático. Para limpar, com o OK "
+                f"do usuário (o corte volta a pendente para ele conferir e aprovar): {launcher()} clip-editor "
+                f"--job-dir {Path(job).as_posix()} --refazer-enquadramento {num}. Nunca edite presentation.scenes à mão."]
         try:
             errs = review_errors(plan, clip)
         except (KeyError, TypeError) as err:
@@ -151,7 +162,8 @@ def validate(job: Path) -> dict:
             errs.append("curadoria: destaque sem presentation.editStyle (estilo + cues; ver destaques-e-edicao.md).")
         if errs:
             errors[clip.get("id", "?")] = errs
-    return {"ok": not errors, "clips": len(plan.get("clips", [])), "errors": errors}
+    return {"ok": not errors, "clips": len(plan.get("clips", [])), "errors": errors,
+            **({"warnings": warnings} if warnings else {})}
 
 
 def run(cmd: list[str], log: Path) -> None:
@@ -317,7 +329,9 @@ def instructions(state: dict, job: Path) -> dict:
                   "leia o trecho com 'window' e escreva em " + req + " uma lista "
                   '[{"id": "<corte>", "expected_version": <versão atual>, "start": <s>, "end": <s>}] '
                   "(só os lados que mudam). Rode 'apply' (a versão sobe e o pedido fecha). Pedido que não é de borda: "
-                  "responda ao usuário no chat. Depois rode 'next'.",
+                  "responda ao usuário no chat. Enquadramento (câmera na pessoa errada): diga para usar 'Avançado: "
+                  "corrigir o enquadramento' > 'Quem aparece' embaixo do player; nunca escreva 'scenes' nem "
+                  "'staticCameraX' no plano. Depois rode 'next'.",
             "clips": state["clips"],
             "window": f"{cf} evidence window --transcript {transcript_file} --start S --end E",
             "apply": f"{cf} evidence apply --plan {plan_file} --transcript {transcript_file} --request {req}",

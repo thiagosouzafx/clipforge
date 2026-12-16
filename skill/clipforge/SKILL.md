@@ -56,7 +56,7 @@ traz de volta com "Restaurar". Aí rode `next`: ele pede só o criativo (hook, �
 | review | revisão C | 1 subagente por lote | Igual ao B (`--role C`). | `next` muda de step. |
 | review | criativo | 1 subagente por lote | Dispare, salve, rode `then` (`curate creative`). Se vier `"ok": false`, rode `next` de novo: o novo prompt já traz os erros para o subagente corrigir. | `next` mostra `dress`/`approve`. |
 | approve | aprovação do usuário | usuário | Rode o comando `panel` e mande o link ao usuário. Diga: "ajuste, aprove e renderize cada corte no painel; me avise quando terminar". **Pare e espere.** | O usuário diz que terminou. |
-| adjust | ajustes do painel | você | O usuário pediu mudança de borda no painel. Siga o `do` (arquivo de ajustes + comando `apply`). | `next` sai de `adjust`. |
+| adjust | ajustes do painel | você | O usuário pediu mudança de borda no painel. Siga o `do` (arquivo de ajustes + comando `apply`). Pedido de enquadramento ("pulando pra pessoa errada"): explique **Quem aparece** no painel (ver `references/painel.md`); nunca escreva `scenes`. | `next` sai de `adjust`. |
 | produce | render | usuário | O render é pelo painel (botão Renderizar). Só rode o comando `render` se o usuário pedir no chat, em segundo plano. | `next` mostra `done`. |
 | done | entregue | você | Informe a pasta `entrega` (MP4 + capa PNG + `textos-para-postagem.txt`). Ofereça o `clean`. | — |
 
@@ -95,8 +95,9 @@ Para cada item de `subagents`:
 - Publicar ou enviar vídeo para fora da máquina.
 - Pular o B ou o C, ou usar o mesmo subagente para A, B e C.
 - Mudar código do ClipForge para "fazer passar". Se algo quebrou, veja "Problemas" e conte ao usuário.
-- Configurar enquadramento à mão (`scenes`, `staticCameraX`) sem o usuário pedir: o recorte 9:16 no rosto, as trocas de
-  câmera e o foco em quem fala no plano aberto são automáticos (ver `references/painel.md`).
+- Escrever enquadramento à mão (`scenes`, `staticCameraX`), mesmo que o usuário peça para corrigir quem aparece: o
+  recorte 9:16, as trocas de câmera e o foco em quem fala são automáticos, e a correção é o **Quem aparece** do painel
+  (ver `references/painel.md`).
 
 ## Problemas
 
@@ -109,6 +110,7 @@ Para cada item de `subagents`:
 | `next` devolve `error` com "Veja o final de ...log" | Leia só as últimas 30 linhas desse log e conte ao usuário o motivo em 1 frase. Não tente consertar código. |
 | `curate init`: "limites fora da fonte" ou "faltam ..." | Devolva o erro ao subagente que fez aquele item (passo 5 de Subagentes). |
 | `curate init` devolve `warnings` "repete o trecho de ..." | Um destaque repetiu um corte. Mande ao autor daquela voz o aviso (com o intervalo a evitar), salve a nova resposta em `autor-<voz>.json` e rode `CF curate replace-highlight --job-dir <job> --candidates <esse arquivo>`. |
+| `--validate` devolve `warnings` "enquadramento: os planos (scenes) cobrem ..." | Planos manuais fora de sincronia com o corte editado. O render já ignora esses planos e usa o automático, então nada trava. Para limpar, peça o OK do usuário (o corte volta a pendente) e rode o comando que o aviso traz (`clip-editor --refazer-enquadramento`). Depois ele confere e aprova no painel. |
 | Painel: "Render falhou ... : <motivo>" | O motivo já vem na mensagem. Se for de curadoria, rode `CF next --job-dir <job> --validate` e siga o que ele listar. Se for técnico, `CF doctor`. |
 | `curate review`: "corte não existe" | O subagente errou o id. Devolva a lista de ids do pacote e peça de novo. |
 | `curate creative`: "ênfase não encontrada" / "parágrafo ... palavras" | Rode `next` e dispare o novo prompt de criativo (ele traz os erros). |

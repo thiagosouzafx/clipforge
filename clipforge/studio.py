@@ -658,18 +658,13 @@ def generate_remotion_root_file(
         if canonical:
             if visual_props.get("openingHook"):
                 visual_props.setdefault("coverFrame", 0)
-            visual_props["containSource"] = not ({"staticCameraX", "scenes"} & visual_props.keys())
+            # Planos medidos contra o corte editado (soma dos sourceIntervals). Se não cobrirem, ficam de fora só
+            # deste corte (enquadramento automático): um corte com planos velhos não derruba o Root do lote todo.
+            from .scene_framing import framing_props
+            visual_props.pop("scenes", None)
+            visual_props.update(framing_props(c))
         else:
             visual_props["staticCameraX"] = 955.0
-        scenes = visual_props.get("scenes", [])
-        if scenes:
-            end_frame = 0
-            for scene in scenes:
-                if scene["startFrame"] != end_frame or scene["endFrame"] <= end_frame:
-                    raise ValueError(f"{cid}: os planos devem cobrir o corte em ordem, sem lacunas.")
-                end_frame = scene["endFrame"]
-            if end_frame != max(1, int((out_sec - in_sec) * 30 + 0.5)):
-                raise ValueError(f"{cid}: os planos não cobrem a duração do corte.")
         p_info = manifest_map.get(cid, {})
         raw_video_src = p_info.get("relative_url", f"proxies/{cid}-proxy.mp4")
         video_src = "proxies/" + raw_video_src.split("proxies/")[-1] if "proxies/" in raw_video_src else raw_video_src

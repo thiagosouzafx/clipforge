@@ -48,8 +48,9 @@ Direita ou Auto, no corte todo ou "daqui em diante".
 Com "Enquadramento automático (rosto e quem fala)" ligado (padrão), o ClipForge recorta sozinho a partir do vídeo:
 centraliza o rosto em cada plano, acompanha as trocas de câmera no quadro exato e, no plano aberto com duas ou mais
 pessoas, enquadra quem está falando (troca seca, como num switcher). Não precisa pedir à IA nem escrever `scenes` ou
-`staticCameraX`; esses campos só existem para um enquadramento manual que o usuário pediu explicitamente, e quando
-existem desligam o automático naquele corte.
+`staticCameraX`. A IA nunca escreve esses campos à mão: quando existem, desligam o automático naquele corte e ficam
+fora de sincronia se a borda mudar depois. Se o `--validate` avisar planos fora de sincronia, o render já usa o
+automático naquele corte; `clip-editor --refazer-enquadramento <n>` limpa (com o OK do usuário, o corte volta a pendente).
 
 ## Regras que valem para você
 - Qualquer mudança de fala/borda tira a aprovação daquele corte (ele volta a pendente). É proposital.

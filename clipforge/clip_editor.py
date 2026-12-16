@@ -35,6 +35,7 @@ from .nle_session import (
     style_from_presentation,
 )
 from .runtime import operation_lock, read_json, write_json
+from .scene_framing import framing_props, remap_scenes
 from . import joins as joins_mod
 from . import pauses
 from .speech_regions import snap_range_to_speech
@@ -412,6 +413,7 @@ def save_clip(
             pres.update(presentation)
             pres = {k: v for k, v in pres.items() if v is not None}  # None apaga a chave
         edl = load_edl(job, clip)
+        edl_before = edl
         if ranges is not None:
             if not ranges:
                 raise ValueError("O corte precisa manter ao menos um trecho.")
@@ -431,10 +433,21 @@ def save_clip(
                 "ranges": ranges,
                 "total_duration_s": round(sum(float(r["end"]) - float(r["start"]) for r in ranges), 3),
             }
+            old_intervals = pres.get("sourceIntervals") or [
+                {"sourceStart": float(r["start"]), "sourceEnd": float(r["end"])} for r in edl_before.get("ranges") or []
+            ]
             pres["sourceIntervals"] = [
                 {"sourceStart": r["start"], "sourceEnd": r["end"], "jCutFrames": 0}
                 for r in ranges
             ]
+            if pres.get("scenes") and (presentation or {}).get("scenes") is None:
+                # Planos são quadros de saída: mudou a edição, eles seguem o mesmo instante da fonte. Se não der
+                # para remapear (já estavam fora de sincronia), saem e o corte volta ao enquadramento automático.
+                remapped = remap_scenes(pres["scenes"], old_intervals, pres["sourceIntervals"])
+                if remapped:
+                    pres["scenes"] = remapped
+                else:
+                    pres.pop("scenes", None)
             if pres.get("emphasisWords"):
                 pres["emphasisWords"] = [
                     e for e in pres["emphasisWords"]
@@ -1629,8 +1642,7 @@ def player_props(job: Path, cid: str) -> dict[str, Any]:
         "inPointSeconds": 0,
         "outPointSeconds": total,
         "proxyHeadroomStart": 0,
-        **{k: pres[k] for k in ("staticCameraX", "scenes") if k in pres},
-        "containSource": not ({"staticCameraX", "scenes"} & pres.keys()),
+        **framing_props(clip),  # planos que não cobrem o corte editado ficam de fora (automático), como no render
         "captions": read_json(pdir / "captions.json") if (pdir / "captions.json").is_file() else [],
         "cues": read_json(pdir / "caption-cues.json") if (pdir / "caption-cues.json").is_file() else [],
         "editData": read_json(pdir / "edit-data.json"),

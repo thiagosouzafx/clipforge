@@ -21,6 +21,7 @@ from .matting import generate_matting_for_clip, load_matting_overlays
 from .nle_render import render_edl, shortform_target_fps
 from .production import runtime_paths
 from .runtime import read_json, write_json
+from .scene_framing import framing_props
 from .sfx import generate_sfx_stem
 from .speech_regions import snap_range_to_speech, split_ranges_on_silences
 from .track_points import generate_track_json
@@ -315,8 +316,8 @@ def build_shortform_edit_data(
     return {
         "style": style,
         "staticCameraX": pres.get("staticCameraX"),
-        "scenes": pres.get("scenes"),
-        "containSource": not ({"staticCameraX", "scenes"} & pres.keys()),
+        "scenes": framing_props(clip, warn=False).get("scenes"),
+        "containSource": framing_props(clip, warn=False)["containSource"],
         "hook": {
             "text": hook_text,
             "lines": hook_lines,
@@ -659,6 +660,9 @@ def apply_nle_ranges_to_plan(
     total_dur = round(sum(r["end"] - r["start"] for r in clean_ranges), 3)
 
     pres = dict(clip.get("presentation") or {})
+    old_intervals = pres.get("sourceIntervals") or [
+        {"sourceStart": float(clip["source_start_seconds"]), "sourceEnd": float(clip["source_end_seconds"])}
+    ]
     pres["sourceIntervals"] = [
         {
             "sourceStart": r["start"],
@@ -668,6 +672,14 @@ def apply_nle_ranges_to_plan(
         }
         for i, r in enumerate(clean_ranges)
     ]
+    if pres.get("scenes"):
+        # Planos em quadros de saída seguem o mesmo instante da fonte; sem como remapear, voltam ao automático.
+        from .scene_framing import remap_scenes
+        remapped = remap_scenes(pres["scenes"], old_intervals, pres["sourceIntervals"])
+        if remapped:
+            pres["scenes"] = remapped
+        else:
+            pres.pop("scenes", None)
     if pres.get("emphasisWords"):
         pres["emphasisWords"] = [
             ew for ew in pres["emphasisWords"]
@@ -1154,8 +1166,7 @@ def build_shortform_props(
         "inPointSeconds": round(in_pt, 3),
         "outPointSeconds": round(out_pt, 3),
         "proxyHeadroomStart": round(h_start, 3),
-        **{k: pres[k] for k in ("staticCameraX", "scenes") if k in pres},
-        "containSource": not ({"staticCameraX", "scenes"} & pres.keys()),
+        **framing_props(clip),  # planos que não cobrem o corte editado ficam de fora (automático), como na prévia
         "captions": captions,
         "cues": cues,
         "editData": edit_staged,
