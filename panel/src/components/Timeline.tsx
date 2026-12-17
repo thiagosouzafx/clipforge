@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import type { ClipWords, Gap, Joins, Wave, ZoomSegment } from "../api";
 import { fmtTime } from "../api";
 import { ZoomIn, ZoomOut } from "lucide-react";
@@ -22,6 +22,9 @@ interface Props {
   onHover: (s: Span | null) => void;
   zoomSegments: ZoomSegment[];
   joins: Joins;
+  /** Trilha sonora ligada no corte: a faixa aparece embaixo da waveform do vídeo e desliza (offset). */
+  soundtrack?: { name: string; offset: number; duration: number; wave: (Wave & { duration?: number }) | null } | null;
+  onSoundtrackOffset?: (offset: number) => void;
 }
 
 const FPS = 30;
@@ -52,7 +55,7 @@ function outToSrc(ranges: Span[], t: number): number {
  * Linha do tempo do corte: trechos mantidos com a waveform, silêncios removidos e cortes à mão como lacunas
  * hachuradas, bordas arrastáveis e playhead sincronizado com o player. "Resultado" colapsa as lacunas.
  */
-export function Timeline({ words, wave, busy, getFrame, onSeek, onAction, hover, onHover, zoomSegments, joins }: Props) {
+export function Timeline({ words, wave, busy, getFrame, onSeek, onAction, hover, onHover, zoomSegments, joins, soundtrack, onSoundtrackOffset }: Props) {
   const [mode, setMode] = useState<"fonte" | "resultado">("fonte");
   const [zoom, setZoom] = useState(1);
   const [pause, setPause] = useState(words.silences.min_pause_ms);
@@ -67,6 +70,11 @@ export function Timeline({ words, wave, busy, getFrame, onSeek, onAction, hover,
   const [scrollX, setScrollX] = useState(0);
   const canvas = useRef<HTMLCanvasElement>(null);
   const playhead = useRef<HTMLDivElement>(null);
+  const stCanvas = useRef<HTMLCanvasElement>(null);
+  const stPlayhead = useRef<HTMLDivElement>(null);
+  // Arrasto da trilha: offset ao vivo enquanto o mouse se move; grava ao soltar.
+  const [stDrag, setStDrag] = useState<{ x0: number; off0: number; off: number } | null>(null);
+  const stOffset = stDrag ? stDrag.off : soundtrack?.offset ?? 0;
   const [viewW, setViewW] = useState(800);
 
   useEffect(() => setPause(words.silences.min_pause_ms), [words.silences.min_pause_ms, words.clip_id]);
@@ -150,6 +158,52 @@ export function Timeline({ words, wave, busy, getFrame, onSeek, onAction, hover,
     }
   }, [wave, ranges, width, pps, mode, w0, x, scrollX, viewW]);
 
+  // Faixa da trilha: cada pixel é um instante do corte (resultado); a trilha toca de offset + esse instante (e repete
+  // se acabar). Em "fonte", lacunas e fora das bordas ficam vazias, alinhadas com a waveform de cima.
+  const stDur = soundtrack?.duration || soundtrack?.wave?.duration || 0;
+  useEffect(() => {
+    const c = stCanvas.current;
+    const w = soundtrack?.wave;
+    if (!c) return;
+    const dpr = window.devicePixelRatio || 1;
+    const h = c.clientHeight;
+    const vw = Math.max(1, Math.min(viewW, width - scrollX));
+    c.width = Math.ceil(vw * dpr);
+    c.height = Math.ceil(h * dpr);
+    const ctx = c.getContext("2d")!;
+    ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, vw, h);
+    ctx.translate(-scrollX, 0);
+    if (!w || !w.max.length) return;
+    let peak = 0.01;
+    for (const v of w.max) if (v > peak) peak = v;
+    const step = 2;
+    for (let px = Math.floor(scrollX / step) * step; px < scrollX + vw; px += step) {
+      const o = mode === "fonte" ? srcToOut(ranges, w0 + px / pps) : px / pps;
+      if (o === null || o > total) continue;
+      let tt = stOffset + o;
+      if (stDur > 0 && tt >= stDur) tt = stOffset + ((tt - stOffset) % Math.max(0.5, stDur - stOffset));
+      const i = Math.floor(tt * w.peaksPerSec);
+      const v = i >= 0 && i < w.max.length ? w.max[i] / peak : 0;
+      const bar = Math.max(1, v * (h - 6));
+      ctx.fillStyle = stDrag ? "rgba(245,165,36,0.85)" : "rgba(245,165,36,0.6)";
+      ctx.fillRect(px, (h - bar) / 2, step - 0.5, bar);
+    }
+  }, [soundtrack?.wave, stOffset, stDur, stDrag, ranges, width, pps, mode, w0, scrollX, viewW, total]);
+
+  const stMove = (ev: RPointerEvent) => {
+    if (!stDrag) return;
+    const hi = stDur > 0 ? Math.max(0, stDur - 1) : 36000;
+    const off = Math.min(hi, Math.max(0, stDrag.off0 - (ev.clientX - stDrag.x0) / pps));
+    setStDrag({ ...stDrag, off });
+  };
+  const stUp = () => {
+    if (!stDrag) return;
+    const off = Math.round(stDrag.off * 10) / 10;
+    setStDrag(null);
+    if (Math.abs(off - (soundtrack?.offset ?? 0)) >= 0.05) onSoundtrackOffset?.(off);
+  };
+
   // Playhead: lê o frame do player a cada quadro; rola a faixa junto quando o tempo anda.
   useEffect(() => {
     let raf = 0;
@@ -159,6 +213,7 @@ export function Timeline({ words, wave, busy, getFrame, onSeek, onAction, hover,
       const outSec = f / FPS;
       const px = mode === "fonte" ? x(outToSrc(ranges, outSec)) : outSec * pps;
       if (playhead.current) playhead.current.style.transform = `translateX(${px}px)`;
+      if (stPlayhead.current) stPlayhead.current.style.transform = `translateX(${px - (scroller.current?.scrollLeft ?? 0)}px)`;
       const el = scroller.current;
       if (el && f !== last && last !== -1 && (px < el.scrollLeft + 24 || px > el.scrollLeft + el.clientWidth - 24)) {
         el.scrollLeft = Math.max(0, px - el.clientWidth * 0.3);
@@ -715,6 +770,42 @@ export function Timeline({ words, wave, busy, getFrame, onSeek, onAction, hover,
           <div ref={playhead} className="pointer-events-none absolute inset-y-0 left-0 z-20 w-px bg-accent" />
         </div>
       </div>
+
+      {soundtrack && (
+        <div
+          className={cn(
+            "relative mx-4 mb-2 h-9 min-w-0 select-none overflow-hidden rounded-[6px] border border-accent/40 bg-bg",
+            busy ? "cursor-not-allowed opacity-70" : stDrag ? "cursor-grabbing" : "cursor-grab",
+          )}
+          onPointerDown={(ev) => {
+            if (busy) return;
+            (ev.currentTarget as HTMLDivElement).setPointerCapture(ev.pointerId);
+            setStDrag({ x0: ev.clientX, off0: soundtrack.offset, off: soundtrack.offset });
+          }}
+          onPointerMove={stMove}
+          onPointerUp={stUp}
+          onPointerCancel={() => setStDrag(null)}
+          title="Arraste para os lados para escolher o trecho da trilha que toca neste corte"
+        >
+          <canvas ref={stCanvas} className="pointer-events-none absolute inset-y-0 left-0 h-full" style={{ width: Math.max(1, Math.min(viewW, width - scrollX)) }} />
+          <span className="pointer-events-none absolute top-0.5 left-1.5 z-10 max-w-[60%] truncate rounded-[3px] bg-bg/80 px-1 text-[10px] leading-3 text-accent">
+            ♪ {soundtrack.name}
+          </span>
+          <span
+            className={cn(
+              "pointer-events-none absolute top-0.5 right-1.5 z-10 rounded-[3px] px-1 text-[10px] leading-3 tabular-nums",
+              stDrag ? "bg-accent text-bg" : "bg-bg/80 text-muted",
+            )}
+          >
+            trilha a partir de {fmtTime(stOffset)}
+            {stDur > 0 ? ` / ${fmtTime(stDur)}` : ""}
+          </span>
+          {!soundtrack.wave && (
+            <span className="pointer-events-none absolute inset-0 flex items-center justify-center text-[11px] text-muted">Lendo a trilha…</span>
+          )}
+          <div ref={stPlayhead} className="pointer-events-none absolute inset-y-0 left-0 z-20 w-px bg-accent" />
+        </div>
+      )}
     </div>
   );
 }

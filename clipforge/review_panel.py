@@ -887,6 +887,33 @@ class ReviewPanelHandler(BaseHTTPRequestHandler):
                 self._send_json(500, {"error": str(err)})
             return
 
+        if path == "/api/soundtracks" or path.startswith(("/api/soundtrack-wave/", "/soundtracks/", "/_trabalho/trilhas/")):
+            # Trilha sonora (escolha manual no painel): biblioteca da máquina, waveform e áudio com Range.
+            from . import soundtracks as st_lib
+            try:
+                if path == "/api/soundtracks":
+                    self._send_json(200, {"tracks": st_lib.list_tracks(),
+                                          "folders": [d.as_posix() for d in st_lib.library_dirs()]})
+                    return
+                rel = unquote(path.split("/", 2)[2]) if path.startswith("/soundtracks/") else ""
+                if path.startswith("/api/soundtrack-wave/"):
+                    ref = unquote(path.removeprefix("/api/soundtrack-wave/"))
+                    if ref.startswith("_trabalho/"):
+                        self._send_json(200, st_lib.job_waveform(self.service.job_dir, ref))
+                    else:
+                        self._send_json(200, st_lib.waveform(st_lib.resolve(ref)))
+                    return
+                if path.startswith("/soundtracks/"):
+                    target = st_lib.resolve(rel)
+                else:
+                    target = st_lib._job_file(self.service.job_dir, unquote(path.lstrip("/")))
+                _serve_range_file(self, target, st_lib.MIME.get(target.suffix.lower(), "audio/mpeg"))
+            except ValueError as err:
+                self._send_json(404, {"error": str(err)})
+            except Exception as err:  # noqa: BLE001
+                self._send_json(400, {"error": str(err)[:300]})
+            return
+
         if path.startswith(("/api/clip-", "/proxy/", "/api/visual-scope/")):
             kind, _, cid = path.lstrip("/").rpartition("/")
             cid = unquote(cid)
@@ -1137,7 +1164,7 @@ class ReviewPanelHandler(BaseHTTPRequestHandler):
         labels = {"edges": "bordas", "silences": "pausas", "span": "trecho", "emphasis": "ênfase", "hook": "hook",
                   "cover": "capa", "style": "estilo", "textstyle": "texto", "visual-all": "visual em todos",
                   "joins": "emenda", "zoom": "zoom", "word": "correção de palavra", "zoomseg": "ênfase", "gap": "ajuste de pausa", "phrase": "frase em destaque", "hide": "palavra oculta", "framing": "quem aparece",
-                  "image": "imagem", "image-edit": "imagem", "transitions": "transições", "transition-mark": "transição"}
+                  "image": "imagem", "image-edit": "imagem", "transitions": "transições", "transition-mark": "transição", "soundtrack": "trilha"}
         snaps = None
         if action in labels:
             targets = [cid]
@@ -1218,6 +1245,8 @@ class ReviewPanelHandler(BaseHTTPRequestHandler):
             res = ce.update_image(job, cid, str(payload.get("image") or ""), payload)
         elif action == "transitions":
             res = ce.set_transitions(job, cid, dict(payload.get("transitions") or {}))
+        elif action == "soundtrack":
+            res = ce.set_soundtrack(job, cid, dict(payload.get("soundtrack") or {}))
         elif action == "transition-mark":
             res = ce.mark_transition(job, cid, float(payload.get("at") or 0.0), payload.get("effect"),
                                      bool(payload.get("remove")))

@@ -318,7 +318,8 @@ def _frame(t: float) -> float:
 # continua valendo; só o render fica por refazer. Qualquer outra chave (hook, ênfases, estilo de edição, palavras,
 # trechos) derruba a aprovação, como antes.
 TECHNICAL_KEYS = frozenset({"textStyle", "zoom", "shortformStyle", "framingLocks", "coverFrame", "captionPreset",
-                            "joins", "scenes", "staticCameraX", "transitions", "imageSegments"})
+                            "joins", "scenes", "staticCameraX", "transitions", "imageSegments",
+                            "soundtrack"})
 
 
 def technical_only(ranges: Any, presentation: dict[str, Any] | None, fields: dict[str, Any] | None) -> bool:
@@ -1568,6 +1569,15 @@ def set_transitions(job: Path, cid: str, patch: dict[str, Any]) -> dict[str, Any
 
     clip = _clip(read_json(_plan_path(job)), cid)
     return save_clip(job, cid, presentation={"transitions": clean_patch(config_of(clip), patch)})
+
+
+def set_soundtrack(job: Path, cid: str, patch: dict[str, Any]) -> dict[str, Any]:
+    """Trilha sonora do corte (painel): track (arquivo da biblioteca), enabled, offset (s da trilha), volume 0-100."""
+    from .soundtracks import config
+
+    clip = _clip(read_json(_plan_path(job)), cid)
+    cfg = config(job, (clip.get("presentation") or {}).get("soundtrack"), patch)
+    return save_clip(job, cid, presentation={"soundtrack": cfg})
 
 
 def mark_transition(job: Path, cid: str, at: float, effect: str | None = None, remove: bool = False) -> dict[str, Any]:

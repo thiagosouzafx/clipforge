@@ -64,6 +64,12 @@ export interface ShortformEditData {
     enabled?: boolean;
     file?: string;
     volume?: number;
+    /** Segundos da trilha onde o corte começa (o "slide" do painel). */
+    offset?: number;
+    /** Duração da trilha (s): se o resto depois do offset for menor que o corte, a trilha repete. */
+    duration?: number;
+    fadeIn?: number;
+    fadeOut?: number;
   } | null;
   elements?: Record<string, boolean>;
   split?: {

@@ -6,7 +6,7 @@ import { CaptionTextPanel, HookTextPanel, PhraseTextPanel, isLocked, type TextHa
 import { HookMotionPanel, PhraseMotionPanel } from "./MotionEditor";
 import { CoverPanel } from "./CoverPanel";
 import { ZoomPanel, type ZoomHandlers } from "./ZoomPanel";
-import { ImagesPanel, TransitionsPanel, type MediaHandlers } from "./MediaPanel";
+import { ImagesPanel, SoundtrackPanel, TransitionsPanel, type MediaHandlers } from "./MediaPanel";
 import { fmtDuration, fmtTime } from "../api";
 import { cn } from "../lib";
 import { Button } from "./ui/button";
@@ -527,6 +527,9 @@ export function Inspector({
             </Block>
             <Block title="Transições com som">
               <TransitionsPanel clip={clip} busy={busy} handlers={mediaHandlers} />
+            </Block>
+            <Block title="Trilha sonora">
+              <SoundtrackPanel clip={clip} busy={busy} handlers={mediaHandlers} />
             </Block>
             <Block title="Efeitos">
               <Effects clip={clip} busy={busy} handlers={handlers} />

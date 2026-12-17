@@ -185,6 +185,12 @@ def _output_frame_to_sec(frame: int, fps: int = 30) -> float:
     return round(max(0.0, frame / max(1, fps)), 3)
 
 
+def _soundtrack_prop(pres: dict[str, Any]) -> dict[str, Any] | None:
+    from .soundtracks import edit_prop
+
+    return edit_prop(pres)
+
+
 def build_shortform_edit_data(
     clip: dict[str, Any],
     edl: dict[str, Any],
@@ -338,7 +344,7 @@ def build_shortform_edit_data(
             "fontSize": float(pres.get("subtitleFontSize") or 64),
             **({"look": text_style["captions"]} if isinstance(text_style.get("captions"), dict) else {}),
         },
-        "soundtrack": None,
+        "soundtrack": _soundtrack_prop(pres),
         "elements": style.get("elements") or {},
         "split": split_prop,
         "zoomCuts": zoom_cuts,
@@ -822,7 +828,11 @@ def _merge_manual_visuals(new_edit: dict[str, Any], prev_edit: dict[str, Any]) -
     if prev_edit.get("splitInserts") and not new_edit.get("split"):
         if any(str(x.get("ref") or "").startswith("manual-") for x in prev_edit["splitInserts"]):
             new_edit["split"] = {"enabled": True, "mode": "split", "position": "top"}
-    if isinstance(prev_edit.get("soundtrack"), dict) and prev_edit["soundtrack"].get("enabled"):
+    # Trilha antiga (fora do painel) segue; a do painel (_trabalho/trilhas) vem só de presentation.soundtrack,
+    # para o desfazer conseguir tirá-la.
+    if new_edit.get("soundtrack") is None and isinstance(prev_edit.get("soundtrack"), dict) \
+            and prev_edit["soundtrack"].get("enabled") \
+            and not str(prev_edit["soundtrack"].get("file") or "").startswith("_trabalho/trilhas/"):
         new_edit["soundtrack"] = dict(prev_edit["soundtrack"])
     return new_edit
 

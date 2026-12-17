@@ -52,6 +52,27 @@ export interface Clip {
   joins?: Joins;
   images?: ClipImage[];
   transitions?: TransitionsCfg;
+  soundtrack?: SoundtrackCfg | null;
+}
+
+/** Trilha sonora do corte (presentation.soundtrack). offset = segundos da trilha onde o corte começa. */
+export interface SoundtrackCfg {
+  track?: string;
+  file: string;
+  enabled?: boolean;
+  offset?: number;
+  volume?: number;
+  duration?: number;
+  fadeIn?: number;
+  fadeOut?: number;
+}
+
+export interface SoundtrackItem {
+  id: string;
+  name: string;
+  duration: number;
+  file: string;
+  folder: string;
 }
 
 export type ImageLayout = "top" | "bottom" | "full";
@@ -402,6 +423,8 @@ export const api = {
   props: (id: string) => call<PlayerProps>(`/api/clip-props/${encodeURIComponent(id)}`),
   words: (id: string) => call<ClipWords>(`/api/clip-words/${encodeURIComponent(id)}`),
   wave: (id: string) => call<Wave>(`/api/clip-wave/${encodeURIComponent(id)}`),
+  soundtracks: () => call<{ tracks: SoundtrackItem[]; folders: string[] }>("/api/soundtracks"),
+  soundtrackWave: (ref: string) => call<Wave & { duration: number }>(`/api/soundtrack-wave/${encodeURIComponent(ref)}`),
   visualScope: (id: string) =>
     call<{ change: { id: string; title: string }[]; approved: string[] }>(`/api/visual-scope/${encodeURIComponent(id)}`),
   fonts: () => call<{ fonts: FontInfo[] }>("/api/fonts"),

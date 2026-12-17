@@ -1,6 +1,6 @@
-import { useRef, useState } from "react";
-import { ImagePlus, Search, Trash2, Upload, Volume2 } from "lucide-react";
-import { api, fmtTime, type Clip, type ClipImage, type ImageCandidate, type ImageLayout, type ImageSource, type TransitionEffect, type TransitionPoint, type TransitionsCfg } from "../api";
+import { useEffect, useRef, useState } from "react";
+import { ImagePlus, Music, Pause, Play, RefreshCw, Search, Trash2, Upload, Volume2 } from "lucide-react";
+import { api, fmtTime, type Clip, type ClipImage, type ImageCandidate, type ImageLayout, type ImageSource, type SoundtrackCfg, type SoundtrackItem, type TransitionEffect, type TransitionPoint, type TransitionsCfg } from "../api";
 import { cn, isOut } from "../lib";
 import { Button } from "./ui/button";
 import { Row, Segmented, Slider } from "./TextPanel";
@@ -16,6 +16,117 @@ export interface MediaHandlers {
   onMark: (at: number, remove?: boolean) => void;
   /** Transições calculadas da prévia atual (marcadas e automáticas). */
   points: () => TransitionPoint[];
+  onSoundtrack: (patch: Partial<Pick<SoundtrackCfg, "enabled" | "offset" | "volume">> & { track?: string }) => void;
+}
+
+/** Inspector · Trilha sonora: escolha manual da biblioteca da máquina, volume e posição (arraste na linha do tempo). */
+export function SoundtrackPanel({ clip, busy, handlers }: { clip: Clip; busy: boolean; handlers: MediaHandlers }) {
+  const [lib, setLib] = useState<{ tracks: SoundtrackItem[]; folders: string[]; error?: string } | null>(null);
+  const [playing, setPlaying] = useState<string | null>(null);
+  const audio = useRef<HTMLAudioElement | null>(null);
+  const st = clip.soundtrack ?? null;
+  const on = Boolean(st?.enabled && st.file);
+  const lock = locked(clip, busy);
+  const [vol, setVol] = useState(st?.volume ?? 12);
+  useEffect(() => setVol(st?.volume ?? 12), [st?.volume, clip.id]);
+  const load = () =>
+    api
+      .soundtracks()
+      .then(setLib)
+      .catch((e: Error) => setLib({ tracks: [], folders: [], error: e.message }));
+  useEffect(() => {
+    void load();
+    return () => audio.current?.pause();
+  }, []);
+  const listen = (t: SoundtrackItem) => {
+    audio.current?.pause();
+    if (playing === t.id) return setPlaying(null);
+    const a = new Audio(`/soundtracks/${encodeURIComponent(t.id)}`);
+    a.volume = 0.6;
+    a.onended = () => setPlaying(null);
+    void a.play().catch(() => setPlaying(null));
+    audio.current = a;
+    setPlaying(t.id);
+  };
+  const tracks = lib?.tracks ?? [];
+  return (
+    <div className="space-y-2.5">
+      <label className="flex cursor-pointer items-center gap-2 text-[12px] text-fg">
+        <input
+          type="checkbox"
+          className="accent-[#F5A524]"
+          disabled={lock || !st?.file}
+          checked={on}
+          onChange={(e) => handlers.onSoundtrack({ enabled: e.target.checked })}
+        />
+        {st?.file ? (on ? "Trilha ligada neste corte" : "Trilha desligada neste corte") : "Escolha uma trilha abaixo para ligar"}
+      </label>
+      <div className="max-h-48 space-y-0.5 overflow-y-auto rounded-[6px] border border-border p-1">
+        {lib === null && <p className="px-1 py-1 text-[12px] text-muted">Carregando trilhas…</p>}
+        {lib !== null && !tracks.length && (
+          <div className="space-y-1 px-1 py-1 text-[12px] text-muted">
+            <p>{lib.error ?? "Nenhuma trilha nesta máquina."} Ponha arquivos MP3, WAV, M4A, OGG ou AAC em:</p>
+            {(lib.folders.length ? lib.folders : ["~/.clipforge/trilhas"]).map((f) => (
+              <p key={f} className="break-all font-mono text-[11px] text-fg">
+                {f}
+              </p>
+            ))}
+          </div>
+        )}
+        {tracks.map((t) => {
+          const sel = st?.track === t.id;
+          return (
+            <div key={t.id} className={cn("flex items-center gap-1.5 rounded-[5px] px-1 py-0.5", sel ? "bg-accent/15" : "hover:bg-surface-2")}>
+              <button onClick={() => listen(t)} className="text-muted hover:text-fg" title="Ouvir" aria-label={`Ouvir ${t.name}`}>
+                {playing === t.id ? <Pause className="size-3.5" /> : <Play className="size-3.5" />}
+              </button>
+              <button
+                disabled={lock}
+                onClick={() => (sel ? !on && handlers.onSoundtrack({ enabled: true }) : handlers.onSoundtrack({ track: t.id }))}
+                className={cn("min-w-0 flex-1 truncate text-left text-[12px]", sel ? "text-accent" : "text-fg")}
+                title={sel ? "Trilha deste corte" : "Usar esta trilha neste corte"}
+              >
+                {t.name}
+              </button>
+              <span className="text-[11px] tabular-nums text-muted">{t.duration ? fmtTime(t.duration) : ""}</span>
+            </div>
+          );
+        })}
+      </div>
+      <div className="flex items-center gap-1.5">
+        <Button size="sm" variant="ghost" onClick={() => void load()} title="Ler a pasta de trilhas de novo">
+          <RefreshCw className="size-3.5" /> Atualizar lista
+        </Button>
+      </div>
+      {st?.file && (
+        <>
+          <Slider
+            label="Volume"
+            value={vol}
+            min={0}
+            max={60}
+            step={1}
+            fmt={(v) => `${v}%`}
+            disabled={lock || !on}
+            onChange={setVol}
+            onCommit={() => vol !== st.volume && handlers.onSoundtrack({ volume: vol })}
+          />
+          <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-muted">
+            <Music className="size-3.5" />
+            <span>
+              O corte começa em <span className="tabular-nums text-fg">{fmtTime(st.offset ?? 0)}</span> da trilha. Arraste a faixa da trilha
+              na linha do tempo para escolher o trecho.
+            </span>
+            {(st.offset ?? 0) > 0 && (
+              <Button size="sm" variant="ghost" disabled={lock || !on} onClick={() => handlers.onSoundtrack({ offset: 0 })}>
+                Voltar ao início
+              </Button>
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  );
 }
 
 const LAYOUTS: { id: ImageLayout; label: string; title: string }[] = [

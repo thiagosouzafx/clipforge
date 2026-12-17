@@ -134,6 +134,22 @@ export function App() {
   const index = clips.findIndex((c) => c.id === selectedId);
   const clip: Clip | undefined = clips[index];
 
+  // Waveform da trilha sonora do corte (faixa embaixo da waveform do vídeo).
+  const stFile = clip?.soundtrack?.enabled ? clip.soundtrack.file : null;
+  const [stWave, setStWave] = useState<(Wave & { duration: number }) | null>(null);
+  useEffect(() => {
+    setStWave(null);
+    if (!stFile) return;
+    let alive = true;
+    api
+      .soundtrackWave(stFile)
+      .then((w) => alive && setStWave(w))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [stFile]);
+
   const go = useCallback(
     (delta: number) => {
       if (!clips.length) return;
@@ -403,6 +419,20 @@ export function App() {
       edit("transition-mark", { at, remove: Boolean(remove) }, remove || near ? "Transição do cursor retirada." : "Transição marcada no cursor.");
     },
     points: () => transitionPoints(),
+    onSoundtrack: (patch) =>
+      edit(
+        "soundtrack",
+        { soundtrack: patch },
+        patch.track
+          ? "Trilha colocada no corte."
+          : patch.enabled === false
+            ? "Trilha desligada."
+            : patch.enabled
+              ? "Trilha ligada."
+              : patch.offset !== undefined
+                ? "Trecho da trilha ajustado."
+                : "Volume da trilha ajustado.",
+      ),
   };
 
   const styleHandlers: StyleHandlers = {
@@ -597,6 +627,17 @@ export function App() {
             onHover={setHover}
             zoomSegments={clip.zoom_segments ?? []}
             joins={clip.joins ?? { mode: "j", ms: 350 }}
+            soundtrack={
+              clip.soundtrack?.enabled && clip.soundtrack.file
+                ? {
+                    name: clip.soundtrack.track ?? clip.soundtrack.file,
+                    offset: clip.soundtrack.offset ?? 0,
+                    duration: clip.soundtrack.duration || stWave?.duration || 0,
+                    wave: stWave,
+                  }
+                : null
+            }
+            onSoundtrackOffset={(offset) => mediaHandlers.onSoundtrack({ offset })}
           />
         ) : (
           <div className="h-[98px] border-t border-border bg-surface" />

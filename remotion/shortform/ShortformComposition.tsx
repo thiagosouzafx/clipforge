@@ -672,19 +672,29 @@ export const ShortformComposition: React.FC<ShortformProps> = (props) => {
       <CutFlashes cutFrames={cutFrames} />
       <TransitionLayer list={props.transitions as any} frame={frame} fps={fps} />
       </>)}
-      {!cover && editData.soundtrack?.enabled && editData.soundtrack?.file && (
-        <Audio
-          src={staticFile(editData.soundtrack.file)}
-          volume={(f) =>
-            interpolate(
-              f,
-              [0, 20, Math.max(21, durationInFrames - 40), Math.max(22, durationInFrames)],
-              [0, editData.soundtrack?.volume ?? 0.045, editData.soundtrack?.volume ?? 0.045, 0],
-              { extrapolateLeft: "clamp", extrapolateRight: "clamp" },
-            )
-          }
-        />
-      )}
+      {!cover && editData.soundtrack?.enabled && editData.soundtrack?.file && (() => {
+        const st = editData.soundtrack!;
+        const vol = st.volume ?? 0.045;
+        const fin = Math.max(1, Math.round((st.fadeIn ?? 0.67) * fps));
+        const fout = Math.max(1, Math.round((st.fadeOut ?? 1.33) * fps));
+        const trim = Math.max(0, Math.round((st.offset ?? 0) * fps));
+        const rest = st.duration ? st.duration * fps - trim : Infinity;
+        return (
+          <Audio
+            src={staticFile(st.file!)}
+            trimBefore={trim || undefined}
+            loop={rest < durationInFrames}
+            volume={(f) =>
+              interpolate(
+                f,
+                [0, fin, Math.max(fin + 1, durationInFrames - fout), Math.max(fin + 2, durationInFrames)],
+                [0, vol, vol, 0],
+                { extrapolateLeft: "clamp", extrapolateRight: "clamp" },
+              )
+            }
+          />
+        );
+      })()}
       {!cover && props.sfxSrc && <Audio src={staticFile(props.sfxSrc)} />}
     </AbsoluteFill>
   );

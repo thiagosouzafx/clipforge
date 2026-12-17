@@ -170,6 +170,7 @@ def build_batch(service: Any, renderer: "BatchRenderer | None" = None) -> dict[s
             "joins": joins_of(clip.get("presentation")),
             "images": _images_out(job, clip),
             "transitions": transitions_mod.config_of(clip),
+            "soundtrack": (clip.get("presentation") or {}).get("soundtrack"),
             "style_options": {
                 "captions": [{**o, "image": samples.get(o["sample"] or "")} for o in CAPTION_OPTIONS],
                 "headlines": [{**o, "image": samples.get(o["sample"] or "")} for o in HEADLINE_OPTIONS] if hook_lines else [],
