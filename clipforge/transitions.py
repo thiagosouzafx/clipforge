@@ -9,6 +9,7 @@ presentation.transitions = {
     "volume": 0-100,
     "at": {"images": bool, "cameras": bool, "cuts": bool},              # onde entram sozinhas
     "marks": [{"source": t, "effect"?: ..., "sound"?: ...}],            # postas à mão no cursor do painel
+    "skip": [{"source": t}],                                            # automáticas tiradas uma a uma no painel
 }
 """
 
@@ -33,20 +34,26 @@ SOUNDS: dict[str, dict[str, Any]] = {
 }
 AUTO_SOUND = {"flash": "whoosh", "whip": "swish", "zoom": "impacto", "glitch": "glitch", "fade": "whoosh-longo"}
 DEFAULT: dict[str, Any] = {"effect": "off", "sound": "auto", "volume": 35,
-                           "at": {"images": True, "cameras": False, "cuts": False}, "marks": []}
+                           "at": {"images": True, "cameras": False, "cuts": False}, "marks": [], "skip": []}
 MIN_GAP = {"images": 0.4, "cameras": 1.5, "cuts": 2.5, "mark": 0.2}
+NEAR = 0.4  # segundos do corte: distância do cursor para achar (e tirar) uma transição
 IMAGE_LAYOUTS = ("top", "bottom", "full")
 
 
 def config_of(clip: dict[str, Any]) -> dict[str, Any]:
     raw = dict((clip.get("presentation") or {}).get("transitions") or {})
     at = {**DEFAULT["at"], **(raw.get("at") or {})}
-    return {**DEFAULT, **raw, "at": at, "marks": list(raw.get("marks") or [])}
+    return {**DEFAULT, **raw, "at": at, "marks": list(raw.get("marks") or []), "skip": list(raw.get("skip") or [])}
 
 
 def clean_patch(cur: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
     """Aplica um ajuste do painel à config (validando cada campo)."""
-    out = {**cur, "at": dict(cur.get("at") or {}), "marks": list(cur.get("marks") or [])}
+    out = {**cur, "at": dict(cur.get("at") or {}), "marks": list(cur.get("marks") or []),
+           "skip": list(cur.get("skip") or [])}
+    if "skip" in patch:
+        if patch["skip"]:  # do painel só vem a lista vazia: "Restaurar automáticas"
+            raise ValueError("Para tirar uma transição automática, use Tirar a do cursor.")
+        out["skip"] = []
     if "effect" in patch:
         eff = str(patch["effect"])
         if eff != "off" and eff not in EFFECTS:
@@ -174,6 +181,8 @@ def points(clip: dict[str, Any], ranges: list[dict[str, Any]], *, joins: dict[st
             cand += [item(t, eff, cfg["sound"], "cameras") for t in _camera_cuts(cams, ranges, joins)]
         if cfg["at"].get("cuts"):
             cand += [item(t, eff, cfg["sound"], "cuts") for t in _video_cuts(ranges, joins)]
+    skipped = [o for o in (src_to_out(ranges, float(s.get("source", -1))) for s in cfg["skip"]) if o is not None]
+    cand = [c for c in cand if c["kind"] == "mark" or all(abs(c["at"] - o) >= NEAR for o in skipped)]
     # Prioridade: marcadas > imagens > câmeras > emendas; nada a menos do espaço mínimo de outra já aceita.
     order = {"mark": 0, "images": 1, "cameras": 2, "cuts": 3}
     kept: list[dict[str, Any]] = []

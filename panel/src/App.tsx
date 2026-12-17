@@ -12,6 +12,7 @@ import {
   type ClipStyle,
   type ClipWords,
   type PlayerProps,
+  type TransitionPoint,
   type TextStyle,
   type TextStylePatch,
   type Wave,
@@ -386,6 +387,7 @@ export function App() {
   };
 
   const nowSec = () => (player.current?.frame() ?? 0) / 30;
+  const transitionPoints = (): TransitionPoint[] => (Array.isArray(props?.transitions) ? (props.transitions as TransitionPoint[]) : []);
   const mediaHandlers: MediaHandlers = {
     now: nowSec,
     seek: (sec) => player.current?.seek(sec),
@@ -395,8 +397,12 @@ export function App() {
     onCredit: (on) =>
       clip && edit("style", { elements: { ...clip.style.elements, imageCredit: on } }, on ? "Crédito da imagem visível." : "Crédito da imagem escondido."),
     onTransitions: (patch) =>
-      edit("transitions", { transitions: patch }, patch.effect === "off" ? "Transições automáticas desligadas." : "Transições atualizadas."),
-    onMark: (at, remove) => edit("transition-mark", { at, remove: Boolean(remove) }, remove ? "Transição do cursor retirada." : "Transição marcada no cursor."),
+      edit("transitions", { transitions: patch }, patch.effect === "off" ? "Transições automáticas desligadas." : patch.skip ? "Transições automáticas restauradas." : "Transições atualizadas."),
+    onMark: (at, remove) => {
+      const near = transitionPoints().some((p) => Math.abs(p.at - at) < 0.4);
+      edit("transition-mark", { at, remove: Boolean(remove) }, remove || near ? "Transição do cursor retirada." : "Transição marcada no cursor.");
+    },
+    points: () => transitionPoints(),
   };
 
   const styleHandlers: StyleHandlers = {

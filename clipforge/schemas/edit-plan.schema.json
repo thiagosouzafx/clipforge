@@ -2108,6 +2108,24 @@
                     }
                   }
                 },
+                "skip": {
+                  "type": "array",
+                  "maxItems": 64,
+                  "description": "Transições automáticas tiradas uma a uma no painel (tempo de FONTE).",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "source"
+                    ],
+                    "properties": {
+                      "source": {
+                        "type": "number",
+                        "minimum": 0
+                      }
+                    }
+                  }
+                },
                 "marks": {
                   "type": "array",
                   "maxItems": 64,

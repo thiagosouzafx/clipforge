@@ -203,6 +203,43 @@ class TestPainel(unittest.TestCase):
             clip = next(c for c in plan["clips"] if c["id"] == cid)
             self.assertEqual(clip["presentation"]["transitions"]["effect"], "flash")
 
+    def test_tira_uma_automatica_no_cursor_e_restaura(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            job, cid = self._job(tmp), "clip-01"
+            data = "data:image/png;base64," + base64.b64encode(_png()).decode()
+            ce.add_image(job, cid, {"upload": {"name": "a.png", "data": data}, "at": 1.0, "dur": 3.0, "layout": "top"})
+            ce.set_transitions(job, cid, {"effect": "flash", "at": {"images": True}})
+
+            def pts():
+                return [(round(p["at"], 1), p["kind"]) for p in ce.player_props(job, cid)["transitions"]]
+
+            self.assertEqual(pts(), [(1.0, "images"), (4.0, "images")])
+            res = ce.mark_transition(job, cid, 1.2)  # tecla T perto de uma automática: tira só ela
+            self.assertEqual(res["transition"], "skipped")
+            self.assertEqual(pts(), [(4.0, "images")])
+            self.assertEqual(ce.mark_transition(job, cid, 2.5)["transition"], "added")  # longe de tudo: marca
+            self.assertEqual(pts(), [(2.5, "mark"), (4.0, "images")])
+            self.assertEqual(ce.mark_transition(job, cid, 2.6, remove=True)["transition"], "removed")
+            self.assertEqual(ce.mark_transition(job, cid, 3.9, remove=True)["transition"], "skipped")
+            self.assertEqual(pts(), [])
+            with self.assertRaises(ValueError):
+                ce.mark_transition(job, cid, 2.0, remove=True)  # nada perto
+            plan = read_json(job / "edit-plan.json")
+            skip = next(c for c in plan["clips"] if c["id"] == cid)["presentation"]["transitions"]["skip"]
+            self.assertEqual(len(skip), 2)
+            ce.set_transitions(job, cid, {"skip": []})  # Restaurar automáticas
+            self.assertEqual(pts(), [(1.0, "images"), (4.0, "images")])
+            with self.assertRaises(ValueError):
+                ce.set_transitions(job, cid, {"skip": [{"source": 11.0}]})
+
+    def test_skip_vale_em_tempo_de_fonte_e_nao_tira_marcada(self):
+        clip = {"presentation": {
+            "imageSegments": [{"id": "a", "sourceStart": 11.0, "sourceEnd": 13.0, "src": "x.jpg"}],
+            "transitions": {"effect": "flash", "at": {"images": True, "cuts": True},
+                            "marks": [{"source": 11.1}], "skip": [{"source": 13.0}, {"source": 20.0}]}}}
+        got = [(p["at"], p["kind"]) for p in transitions.points(clip, RANGES)]
+        self.assertEqual(got, [(1.1, "mark")])  # 13,0 (saída da imagem) e 20,0 (emenda em 4,0 s) tiradas
+
 
 if __name__ == "__main__":
     unittest.main()

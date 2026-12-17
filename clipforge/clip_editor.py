@@ -1571,21 +1571,40 @@ def set_transitions(job: Path, cid: str, patch: dict[str, Any]) -> dict[str, Any
 
 
 def mark_transition(job: Path, cid: str, at: float, effect: str | None = None, remove: bool = False) -> dict[str, Any]:
-    """Transição à mão no cursor (s do corte). Perto (< 0,4 s) de uma já marcada: troca o efeito ou tira."""
-    from .transitions import EFFECTS, config_of, out_to_src
+    """Transição no cursor (s do corte). Perto (< 0,4 s) de uma marcada à mão: troca o efeito ou tira. Senão, perto
+    de uma automática (imagens, câmeras, emendas): tira só ela (fica em transitions.skip). Senão: marca uma nova."""
+    from .transitions import EFFECTS, NEAR, config_of, out_to_src, points_for_job, src_to_out
 
     clip = _clip(read_json(_plan_path(job)), cid)
     cfg = config_of(clip)
-    t = round(out_to_src(_out_ranges(job, clip), float(at)), 3)
-    near = [m for m in cfg["marks"] if abs(float(m.get("source", -99)) - t) < 0.4]
-    marks = [m for m in cfg["marks"] if m not in near]
-    if not remove and not (near and effect is None):
-        m = {"source": t}
-        if effect in EFFECTS:
-            m["effect"] = effect
-        marks.append(m)
-    cfg["marks"] = sorted(marks, key=lambda m: float(m["source"]))
-    return save_clip(job, cid, presentation={"transitions": cfg})
+    ranges = _out_ranges(job, clip)
+    at = float(at)
+    t = round(out_to_src(ranges, at), 3)
+
+    def near_out(src: Any) -> bool:
+        o = src_to_out(ranges, float(src if src is not None else -99))
+        return o is not None and abs(o - at) < NEAR
+
+    near = [m for m in cfg["marks"] if near_out(m.get("source"))]
+    if near:
+        marks = [m for m in cfg["marks"] if m not in near]
+        if not remove and effect is not None:
+            marks.append({"source": t, **({"effect": effect} if effect in EFFECTS else {})})
+        cfg["marks"] = sorted(marks, key=lambda m: float(m["source"]))
+        return {**save_clip(job, cid, presentation={"transitions": cfg}), "transition": "removed" if remove or effect is None else "changed"}
+    auto = sorted((p for p in points_for_job(job, cid) if p["kind"] != "mark" and abs(p["at"] - at) < NEAR),
+                  key=lambda p: abs(p["at"] - at))
+    if auto:
+        cfg["skip"] = sorted(cfg["skip"] + [{"source": round(out_to_src(ranges, auto[0]["at"]), 3)}],
+                             key=lambda s: float(s["source"]))[-64:]
+        return {**save_clip(job, cid, presentation={"transitions": cfg}), "transition": "skipped"}
+    if remove:
+        raise ValueError("Nenhuma transição perto do cursor (até 0,4 s). Vá até ela na prévia e tente de novo.")
+    m = {"source": t}
+    if effect in EFFECTS:
+        m["effect"] = effect
+    cfg["marks"] = sorted(cfg["marks"] + [m], key=lambda m: float(m["source"]))
+    return {**save_clip(job, cid, presentation={"transitions": cfg}), "transition": "added"}
 
 
 def toggle_zoom_segment(job: Path, cid: str, start: float, end: float, on: bool | None = None,

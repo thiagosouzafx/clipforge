@@ -78,6 +78,15 @@ export interface TransitionsCfg {
   volume: number;
   at: { images: boolean; cameras: boolean; cuts: boolean };
   marks: { source: number; effect?: TransitionEffect }[];
+  /** Automáticas tiradas uma a uma (tempo de fonte). */
+  skip?: { source: number }[];
+}
+
+/** Transição já calculada para a prévia (segundos do corte). */
+export interface TransitionPoint {
+  at: number;
+  effect: TransitionEffect;
+  kind: "mark" | "images" | "cameras" | "cuts";
 }
 
 export interface ImageCandidate {

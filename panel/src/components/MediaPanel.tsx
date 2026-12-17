@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { ImagePlus, Search, Trash2, Upload, Volume2 } from "lucide-react";
-import { api, fmtTime, type Clip, type ClipImage, type ImageCandidate, type ImageLayout, type ImageSource, type TransitionEffect, type TransitionsCfg } from "../api";
+import { api, fmtTime, type Clip, type ClipImage, type ImageCandidate, type ImageLayout, type ImageSource, type TransitionEffect, type TransitionPoint, type TransitionsCfg } from "../api";
 import { cn, isOut } from "../lib";
 import { Button } from "./ui/button";
 import { Row, Segmented, Slider } from "./TextPanel";
@@ -14,6 +14,8 @@ export interface MediaHandlers {
   onCredit: (on: boolean) => void;
   onTransitions: (patch: Partial<Omit<TransitionsCfg, "at">> & { at?: Partial<TransitionsCfg["at"]> }) => void;
   onMark: (at: number, remove?: boolean) => void;
+  /** Transições calculadas da prévia atual (marcadas e automáticas). */
+  points: () => TransitionPoint[];
 }
 
 const LAYOUTS: { id: ImageLayout; label: string; title: string }[] = [
@@ -254,6 +256,9 @@ export function TransitionsPanel({ clip, busy, handlers }: { clip: Clip; busy: b
     void a.play().catch(() => undefined);
   };
   const off = cfg.effect === "off";
+  const pts = handlers.points();
+  const skipped = cfg.skip?.length ?? 0;
+  const autos = pts.filter((p) => p.kind !== "mark").length;
   return (
     <div className="space-y-2.5">
       <Segmented value={cfg.effect} options={EFFECTS} disabled={lock} onChange={(effect) => handlers.onTransitions({ effect })} />
@@ -298,13 +303,24 @@ export function TransitionsPanel({ clip, busy, handlers }: { clip: Clip; busy: b
         <Button size="sm" disabled={lock} onClick={() => handlers.onMark(handlers.now())} title="Põe uma transição no ponto atual da prévia (tecla T)">
           Marcar no cursor
         </Button>
-        <Button size="sm" variant="ghost" disabled={lock || !cfg.marks.length} onClick={() => handlers.onMark(handlers.now(), true)} title="Tira a transição marcada perto do cursor">
+        <Button size="sm" variant="ghost" disabled={lock || !pts.length} onClick={() => handlers.onMark(handlers.now(), true)} title="Tira só a transição perto do cursor (até 0,4 s), marcada à mão ou automática; as outras ficam">
           Tirar a do cursor
         </Button>
         <span className="text-[12px] text-muted">
           {cfg.marks.length ? `${cfg.marks.length} marcada${cfg.marks.length > 1 ? "s" : ""} à mão` : "Nenhuma marcada à mão"}
+          {!off && ` · ${autos} automática${autos === 1 ? "" : "s"}`}
         </span>
       </div>
+      {skipped > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[12px] text-muted">
+            {skipped} automática{skipped > 1 ? "s" : ""} tirada{skipped > 1 ? "s" : ""} à mão
+          </span>
+          <Button size="sm" variant="ghost" disabled={lock} onClick={() => handlers.onTransitions({ skip: [] })} title="Devolve todas as transições automáticas que você tirou neste corte">
+            Restaurar automáticas
+          </Button>
+        </div>
+      )}
     </div>
   );
 }
