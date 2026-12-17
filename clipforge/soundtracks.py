@@ -3,9 +3,13 @@
 Onde ficam as trilhas, em cada computador (as duas pastas valem juntas):
 - `~/.clipforge/trilhas` (Windows: C:\\Users\\<você>\\.clipforge\\trilhas; macOS: /Users/<você>/.clipforge/trilhas),
   criada sozinha na primeira vez;
-- `<pasta do ClipForge>/trilhas` (fora do git);
+- `<pasta do ClipForge>/trilhas`: as trilhas da Meta Sound Collection que vêm com o ClipForge (só os .m4a dessa
+  pasta vão no git);
 - e, se quiser outra, a variável CLIPFORGE_TRILHAS_DIR.
-Formatos: mp3, wav, m4a, ogg, aac. Os áudios nunca vão para o git (licença e tamanho).
+Mesmo nome em mais de uma pasta: aparece uma vez e vale a da pasta do usuário.
+Formatos: mp3, wav, m4a, ogg, aac e mp4 só de áudio (como a Meta Sound Collection entrega; mp4 com vídeo fica
+de fora). Trilhas do usuário e as cópias nos jobs não vão para o git.
+Um .mp4 escolhido entra no job remuxado para .m4a (mesmo áudio, sem recodificar): a prévia e o render leem o .m4a.
 
 Ao escolher uma trilha num corte, ela é copiada para `<job>/_trabalho/trilhas/`: a prévia e o render leem dali, e o
 job continua funcionando em outro PC mesmo sem a trilha na biblioteca dele.
@@ -21,13 +25,15 @@ import hashlib
 import json
 import os
 import shutil
+import subprocess
 from pathlib import Path
 from typing import Any
 
 from .jobpaths import work
 
-EXTS = (".mp3", ".wav", ".m4a", ".ogg", ".aac")
-MIME = {".mp3": "audio/mpeg", ".wav": "audio/wav", ".m4a": "audio/mp4", ".ogg": "audio/ogg", ".aac": "audio/aac"}
+EXTS = (".mp3", ".wav", ".m4a", ".ogg", ".aac", ".mp4")
+MIME = {".mp3": "audio/mpeg", ".wav": "audio/wav", ".m4a": "audio/mp4", ".ogg": "audio/ogg", ".aac": "audio/aac",
+        ".mp4": "audio/mp4"}
 REPO = Path(__file__).resolve().parent.parent
 DEFAULT_VOLUME = 12
 FADE_IN = 0.8
@@ -90,6 +96,48 @@ def duration(p: Path) -> float:
     return round(d, 3)
 
 
+def audio_only(p: Path) -> bool:
+    """Um .mp4 só entra na biblioteca se não tiver vídeo (sem ffprobe, entra: quem pôs na pasta quis a trilha)."""
+    if p.suffix.lower() != ".mp4":
+        return True
+    f = _cache_dir() / f"{_key(p)}.kind"
+    if f.is_file():
+        return f.read_text(encoding="utf-8").strip() == "audio"
+    try:
+        res = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", str(p)],
+                             capture_output=True, text=True, check=False)
+    except OSError:
+        return True
+    kinds = {k.strip() for k in (res.stdout or "").splitlines() if k.strip()}
+    if res.returncode != 0 or not kinds:
+        return True
+    ok = "audio" in kinds and "video" not in kinds
+    f.write_text("audio" if ok else "video", encoding="utf-8")
+    return ok
+
+
+def staged_name(track_id: str) -> str:
+    """Nome da cópia no job: o .mp4 vira .m4a (Glow.mp4 → Glow.mp4.m4a, sem colidir com um Glow.m4a)."""
+    name = Path(str(track_id)).name
+    return f"{name}.m4a" if name.lower().endswith(".mp4") else name
+
+
+def _copy_track(src: Path, dest: Path) -> None:
+    if src.suffix.lower() != ".mp4":
+        shutil.copy2(src, dest)
+        return
+    tmp = dest.with_name(dest.stem + ".tmp.m4a")
+    try:
+        res = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(src), "-map", "0:a:0", "-vn", "-c", "copy",
+                              str(tmp)], capture_output=True, check=False)
+    except OSError as e:
+        raise ValueError("Para usar uma trilha .mp4 é preciso o ffmpeg instalado.") from e
+    if res.returncode != 0 or not tmp.is_file() or tmp.stat().st_size == 0:
+        tmp.unlink(missing_ok=True)
+        raise ValueError(f"Não deu para ler o áudio de {src.name}.")
+    os.replace(tmp, dest)
+
+
 def list_tracks() -> list[dict[str, Any]]:
     """Trilhas da biblioteca: [{id, name, duration, file, folder}]; id = nome do arquivo (único entre as pastas)."""
     seen: set[str] = set()
@@ -98,11 +146,13 @@ def list_tracks() -> list[dict[str, Any]]:
         for p in sorted(d.iterdir(), key=lambda x: x.name.lower()):
             if not p.is_file() or p.suffix.lower() not in EXTS or p.name.startswith(".") or p.name in seen:
                 continue
-            seen.add(p.name)
             try:
+                if not audio_only(p):
+                    continue
                 dur = duration(p)
             except OSError:
                 dur = 0.0
+            seen.add(p.name)
             out.append({"id": p.name, "name": p.stem.replace("_", " "), "duration": dur, "file": p.name,
                         "folder": d.as_posix()})
     return out
@@ -147,16 +197,19 @@ def _job_file(job: Path, rel: str) -> Path:
 def stage(job: Path, track_id: str) -> tuple[str, float]:
     """Copia a trilha para o job (se ainda não está lá) e devolve (caminho relativo ao job, duração)."""
     dest_dir = work(job, "trilhas")
-    dest = dest_dir / Path(str(track_id)).name
+    dest = dest_dir / staged_name(track_id)
     try:
         src = resolve(track_id)
     except ValueError:
         if dest.is_file():  # job vindo de outro PC: a cópia do job basta
             return dest.relative_to(job).as_posix(), duration(dest)
         raise
-    if not dest.is_file() or dest.stat().st_size != src.stat().st_size:
+    remux = src.suffix.lower() == ".mp4"
+    stale = not dest.is_file() or (dest.stat().st_mtime < src.stat().st_mtime if remux
+                                   else dest.stat().st_size != src.stat().st_size)
+    if stale:
         dest_dir.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, dest)
+        _copy_track(src, dest)
     return dest.relative_to(job).as_posix(), duration(dest)
 
 

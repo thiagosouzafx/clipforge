@@ -74,6 +74,41 @@ class TestBiblioteca(Base):
         self.assertTrue(any((self.home / "cache" / "trilhas").glob("*.wave.json")))
 
 
+    def test_mesma_trilha_em_duas_pastas_aparece_uma_vez_e_a_do_usuario_vale(self):
+        repo_dir = Path(self.tmp.name) / "repo-com-trilhas" / "trilhas"
+        _wav(repo_dir / "Leve_e_calma.wav", seconds=3.0)
+        _wav(repo_dir / "Outra.wav", seconds=2.0)
+        with mock.patch.object(soundtracks, "REPO", repo_dir.parent):
+            tracks = soundtracks.list_tracks()
+            self.assertEqual([t["id"] for t in tracks], ["Leve_e_calma.wav", "Outra.wav"])
+            self.assertAlmostEqual(tracks[0]["duration"], 6.0, places=1)
+            self.assertEqual(soundtracks.resolve("Leve_e_calma.wav"), self.track)
+
+    @unittest.skipUnless(HAS_FFMPEG, "precisa do ffmpeg")
+    def test_mp4_so_de_audio_entra_e_vira_m4a_no_job(self):
+        import subprocess
+
+        lib = self.home / "trilhas"
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(self.track), "-c:a", "aac", str(lib / "Meta.mp4")],
+                       check=True)
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=black:s=64x64:d=2",
+                        "-i", str(self.track), "-shortest", "-c:v", "libx264", "-c:a", "aac", str(lib / "Video.mp4")],
+                       check=True)
+        ids = [t["id"] for t in soundtracks.list_tracks()]
+        self.assertIn("Meta.mp4", ids)
+        self.assertNotIn("Video.mp4", ids)
+        rel, dur = soundtracks.stage(self.job, "Meta.mp4")
+        self.assertEqual(rel, "_trabalho/trilhas/Meta.mp4.m4a")
+        self.assertAlmostEqual(dur, 6.0, delta=0.2)
+        kinds = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0",
+                                str(self.job / rel)], capture_output=True, text=True).stdout.split()
+        self.assertEqual(kinds, ["audio"])
+        self.assertGreater(len(soundtracks.waveform(lib / "Meta.mp4")["max"]), 100)
+        ce.set_soundtrack(self.job, "clip-01", {"track": "Meta.mp4"})
+        st = self.clip()["presentation"]["soundtrack"]
+        self.assertEqual((st["track"], st["file"]), ("Meta.mp4", "_trabalho/trilhas/Meta.mp4.m4a"))
+
+
 class TestNoCorte(Base):
     def test_escolher_copia_para_o_job_e_chega_nas_props_com_offset(self):
         ce.set_soundtrack(self.job, "clip-01", {"track": "Leve_e_calma.wav"})

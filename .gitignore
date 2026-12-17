@@ -55,4 +55,7 @@ Thumbs.db
 # Cache do Google Fonts e substitutas (baixados sozinhos; clipforge fonts verificar)
 public/fonts/google/
 public/fonts/substituta/
-trilhas/
+# Trilhas: as da Meta Sound Collection (.m4a) e o LEIAME vão no git; o resto da pasta fica local
+trilhas/*
+!trilhas/*.m4a
+!trilhas/LEIAME.md
