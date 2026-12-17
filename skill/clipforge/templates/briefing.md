@@ -11,11 +11,15 @@ não pergunte de novo. Se ele disser "pode seguir", "padrão" ou não quiser res
 6. Modelo de hook: minimal, podcast, impacto ou editorial? (padrão: minimal) — ver references/visual.md
 7. Rótulo acima do hook, ex.: nome do pregador/convidado? (padrão: nenhum)
 8. Preset visual do canal? (padrão: o único em presets/, hoje `ivp-culto`; liste os arquivos de `presets/` se houver mais)
+9. Nesta execução a IA coloca imagens na tela dividida onde a fala pedir? E transições com som? (padrão: não e não)
+   Vale só para este vídeo. Com "sim", o redator criativo escolhe de 0 a 3 momentos por corte e o ClipForge busca,
+   baixa e põe as imagens sozinho; as transições entram como flash com som nas imagens e trocas de câmera. O usuário
+   troca ou tira tudo no painel (abas Imagens e Movimento).
 
 Só se a saída do `next` trouxer `"perguntar_modelos": true`, acrescente esta pergunta (vale para todos os próximos
 vídeos nesta máquina, então ela não volta a aparecer):
 
-9. Seu plano de IA é limitado ou folgado? (padrão: equilibrado)
+10. Seu plano de IA é limitado ou folgado? (padrão: equilibrado)
    - **econômico**: modelo intermediário para achar os cortes e o mais leve para revisar e escrever. Gasta menos.
    - **equilibrado**: modelo intermediário em tudo.
    - **máximo**: o modelo mais forte para achar os cortes e os destaques. Gasta bem mais.
@@ -37,6 +41,8 @@ Grave exatamente neste formato (JSON) no caminho que o `next` indicou e rode o c
   "modelo_hook": "minimal",
   "rotulo": "",
   "preset": "ivp-culto",
+  "imagens": "nao",
+  "transicoes": "nao",
   "observacoes": ""
 }
 ```
@@ -47,4 +53,6 @@ Grave exatamente neste formato (JSON) no caminho que o `next` indicou e rode o c
 - `duracao.modo`: `natural` | `bounded` (entre min e max, rígido) | `preferred` (perto de `alvo`).
 - `edicao`: `natural` | `dinamico` | `misto` (sem acento).
 - `modelo_hook`: `minimal` | `podcast` | `impacto` | `editorial`.
+- `imagens`: `nao` | `auto` (a IA escolhe as imagens da tela dividida nesta execução). `transicoes`: `nao` | `auto`
+  (transições com som em todos os cortes nesta execução). "sim" do usuário vira `auto`. Sem a chave, vale `nao`.
 - `observacoes`: qualquer pedido extra do usuário em 1 frase (vai para o curador A).

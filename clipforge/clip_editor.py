@@ -1499,16 +1499,39 @@ def add_image(job: Path, cid: str, payload: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("Escolha uma imagem da busca ou envie uma do computador.")
     a = out_to_src(ranges, at)
     b = out_to_src(ranges, min(total, at + dur))
-    seg = {"id": f"img-{int(time.time() * 1000) % 10**9}", "sourceStart": round(a, 3), "sourceEnd": round(b, 3),
-           "src": path.relative_to(job).as_posix(), "layout": layout,
+    seg = image_segment(job, path, item, a, b, layout, payload.get("query"))
+    return insert_image_segment(job, cid, seg)
+
+
+def image_segment(job: Path, path: Path, item: dict[str, Any], source_start: float, source_end: float,
+                  layout: str, query: str | None = None, seg_id: str | None = None) -> dict[str, Any]:
+    """Janela de imagem em tempo de FONTE (presentation.imageSegments) para um arquivo já baixado no job."""
+    seg = {"id": seg_id or f"img-{int(time.time() * 1000) % 10**9}", "sourceStart": round(source_start, 3),
+           "sourceEnd": round(source_end, 3), "src": Path(path).relative_to(job).as_posix(), "layout": layout,
            "credit": str(item.get("credit") or "")[:60], "license": str(item.get("license") or "")[:40],
-           "page": str(item.get("page") or "")[:300], "origin": str(item.get("source") or "")}
-    if payload.get("query"):
-        seg["query"] = str(payload["query"])[:120]
-    segs = [x for x in (clip.get("presentation") or {}).get("imageSegments") or []
+           "page": str(item.get("page") or "")[:300], "origin": str(item.get("source") or "")[:30]}
+    if query:
+        seg["query"] = str(query)[:120]
+    return seg
+
+
+def image_overlaps(clip: dict[str, Any], a: float, b: float) -> bool:
+    return any(not (x["sourceEnd"] <= a + 0.05 or x["sourceStart"] >= b - 0.05)
+               for x in (clip.get("presentation") or {}).get("imageSegments") or [])
+
+
+def insert_image_segment(job: Path, cid: str, seg: dict[str, Any], *, replace: bool = True,
+                         user_edit: bool = True) -> dict[str, Any] | None:
+    """Grava a janela no corte. replace=True (painel) tira as que ela cobre; False (automático) não mexe em
+    nenhuma já posta e devolve None se cruzar com uma."""
+    clip = _clip(read_json(_plan_path(job)), cid)
+    cur = (clip.get("presentation") or {}).get("imageSegments") or []
+    if not replace and image_overlaps(clip, seg["sourceStart"], seg["sourceEnd"]):
+        return None
+    segs = [x for x in cur
             if x["sourceEnd"] <= seg["sourceStart"] + 0.05 or x["sourceStart"] >= seg["sourceEnd"] - 0.05]
     segs = sorted(segs + [seg], key=lambda x: x["sourceStart"])
-    return {**save_clip(job, cid, presentation={"imageSegments": segs}), "image": seg}
+    return {**save_clip(job, cid, presentation={"imageSegments": segs}, user_edit=user_edit), "image": seg}
 
 
 def update_image(job: Path, cid: str, image_id: str, patch: dict[str, Any]) -> dict[str, Any]:

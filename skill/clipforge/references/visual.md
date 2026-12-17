@@ -25,12 +25,16 @@ O hook tem 1 a 3 linhas e no máximo 9 palavras, sai aos ~8 s. `rotulo` é o tex
 | `relato` | Memória, testemunho, vulnerabilidade. |
 | `cadencia` | Enumeração, contraste, progressão. |
 
-## Opcionais por execução (pergunte só se o usuário trouxer o assunto)
-- **Imagens na tela dividida** (como na edvid): o usuário escolhe no painel, aba Imagens. Se ele pedir para você
-  colocar, use `clip-editor --imagem` (ver `tecnico.md`) só nos momentos que ele indicar ou em poucos cortes, e avise
-  que ele troca ou tira no painel. Não é para todos os cortes.
-- **Transições com efeito e som**: painel → Movimento → Transições com som. Se ele pedir para todos os cortes, use
-  `clip-editor --transicoes` em cada um.
+## Opcionais por execução
+- **Imagens na tela dividida** (como na edvid): pergunta 9 do briefing, `"imagens": "auto"` liga nesta execução.
+  Ligada, o redator criativo propõe de 0 a 3 momentos por corte, só onde a fala cita algo concreto e visual (lugar,
+  pessoa, objeto, evento, dado, passagem); na maioria dos cortes, nenhum. Depois do dress o `next` acha a frase na
+  fala, busca nas fontes prontas, baixa e põe sozinho (passo `imagens`); o que não achar vira aviso no `next`.
+  Desligada (padrão), só se o usuário pedir: `clip-editor --imagem` (ver `tecnico.md`) nos momentos que ele indicar.
+  Em qualquer caso ele troca, muda a posição ou tira na aba Imagens do painel.
+- **Transições com efeito e som**: `"transicoes": "auto"` no briefing põe flash com som (entrada/saída das imagens e
+  trocas de câmera) em todo corte que ainda não tem transição escolhida. Desligada, só se ele pedir:
+  `clip-editor --transicoes` em cada corte. Ajuste no painel → Movimento → Transições com som.
 - **Duas câmeras no plano aberto**: ligado por padrão; desliga no painel.
 
 ## Legenda e visual do canal

@@ -41,6 +41,7 @@
 | Texto literal de um trecho | `CF evidence window --transcript <job>/transcript.json --start S --end E [--words]` |
 | Achar uma frase | `CF evidence find --transcript <job>/transcript.json --phrase "..."` |
 | Pôr uma imagem (tela dividida) num corte | `CF clip-editor --job-dir <job> --imagem <n> --busca "<o que mostrar>" --em <s> [--dur 3] [--posicao top\|bottom\|full] [--fontes wikimedia,openverse,archive]` (usa a 1ª imagem; o usuário troca no painel) |
+| Reaplicar imagens/transições automáticas (briefing com `imagens`/`transicoes` = `auto`) | O `next --run` faz sozinho depois do dress (passo `imagens`). À mão: `CF auto-media --job-dir <job>`; o que já foi tentado não repete (`_trabalho/imagens-auto.json`), as propostas ficam em `_trabalho/curadoria/imagens-propostas.json` |
 | Ligar transições com som num corte | `CF clip-editor --job-dir <job> --transicoes <n> --efeito flash\|whip\|zoom\|glitch\|fade [--onde images,cameras,cuts] [--som auto]` |
 | Desligar a separação de vozes (máquina fraca) | variável `CLIPFORGE_DIARIZACAO=0` antes do `CF next` |
 | Baixar/verificar modelos | `CF setup-models` / `CF setup-models --check` |

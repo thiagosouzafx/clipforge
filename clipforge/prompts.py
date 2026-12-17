@@ -24,6 +24,16 @@ VOICES = {
     "provocador": ("Que fala põe em xeque uma expectativa real do público?",
                    "a expectativa, a frase que a contraria e a explicação do próprio falante."),
 }
+IMAGE_RULES = """- "images": de 0 a 3 momentos de imagem na tela dividida (a imagem ocupa metade da tela por alguns segundos).
+  Proponha SÓ onde a fala cita algo concreto e visual: um lugar, uma pessoa conhecida, um objeto, um evento, um dado
+  ou uma passagem bíblica. Na maioria dos cortes a resposta certa é nenhuma: use [] quando nada pedir imagem. Nunca
+  ilustre sentimento, ideia abstrata ou o próprio orador. Cada item:
+  {"frase": "3 a 8 palavras LITERAIS da transcrição (do --words) onde a imagem entra",
+   "busca": "termos curtos de busca (inglês costuma achar mais; pode mandar uma lista com os dois)",
+   "posicao": "top" | "bottom" | "full" (full raro, só para algo que pede a tela toda), "dur": 2 a 5 (segundos)}
+  As imagens são buscadas e postas sozinhas depois; o usuário troca ou tira no painel.
+"""
+
 STYLE_RULES = """- "edit_style": {"style": "<estilo>", "cues": [{"start": s, "end": s, "text": "até 5 palavras"}]}
   OBRIGATÓRIO nos cortes marcados [estilo obrigatório]; ${OPCIONAL}
   Estilos: "virada" (a expectativa se inverte), "evidencia" (um dado, detalhe ou demonstração dá peso),
@@ -202,8 +212,14 @@ def creative(job: Path, clips: list[dict[str, Any]], errors: dict[str, list[str]
     if errors:
         err = "\nA tentativa anterior foi recusada pelo validador. Corrija exatamente isto:\n" + "\n".join(
             f"- {cid}: {'; '.join(e)}" for cid, e in errors.items()) + "\n"
+    imagens = b.get("imagens") == "auto"
     d = curadoria_dir(job)
     p = render(job, "criativo.md", f"prompt-criativo{suffix}.md", CORTES="\n".join(rows), ERROS=err,
+               IMAGENS_TITULO=" e os momentos de imagem" if imagens else "",
+               IMAGENS_REGRAS=IMAGE_RULES if imagens else "",
+               IMAGENS_EXEMPLO=(',\n   "images": [{"frase": "quando cheguei em Jerusalém", '
+                                '"busca": ["Jerusalem old city", "Jerusalém cidade antiga"], "posicao": "top", "dur": 3}]')
+               if imagens else "",
                ESTILO_TITULO=" e o estilo de edição" if has_style else "",
                ESTILO_REGRAS=Template(STYLE_RULES).safe_substitute(OPCIONAL=opcional) if has_style else "",
                ESTILO_EXEMPLO=(',\n   "edit_style": {"style": "virada", "cues": [{"start": 4.2, "end": 5.6, '

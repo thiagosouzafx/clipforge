@@ -47,7 +47,7 @@ traz de volta com "Restaurar". Aí rode `next`: ele pede só o criativo (hook, �
 
 | phase | step | Quem | O que você faz | Pronto quando |
 | --- | --- | --- | --- | --- |
-| ingest / triage / dress | — | script | Nada: `--run` faz sozinho. | `next` mostra outra fase. |
+| ingest / triage / dress / imagens | — | script | Nada: `--run` faz sozinho (`imagens` só aparece com `imagens`/`transicoes` = `auto` no briefing; o que não deu certo vem em `avisos`, conte ao usuário). | `next` mostra outra fase. |
 | curate | briefing | você + usuário | Faça as perguntas de [templates/briefing.md](templates/briefing.md), salve o JSON no caminho do `do`, rode `then`. | `then` responde `"ok": true`. |
 | curate | A | 1 subagente por parte do vídeo (~20 min cada) | Dispare todos ao mesmo tempo, salve cada resposta, rode `then` (`curate init`). | `then` lista `created`. |
 | curate | A extra | 1 por parte fraca | Igual ao A. Só aparece se uma parte ficou abaixo do mínimo ou pouco lida; acontece uma vez só. | `next` muda de step. |
@@ -95,8 +95,10 @@ Para cada item de `subagents`:
 - Publicar ou enviar vídeo para fora da máquina.
 - Pular o B ou o C, ou usar o mesmo subagente para A, B e C.
 - Mudar código do ClipForge para "fazer passar". Se algo quebrou, veja "Problemas" e conte ao usuário.
-- Colocar imagens ou transições sem o usuário pedir. Quando ele pedir, só pelo `clip-editor --imagem/--transicoes`
-  (ver `references/tecnico.md`); ajustar e tirar é no painel.
+- Colocar imagens ou transições por conta própria fora do que o briefing ligou. Com `imagens`/`transicoes` = `auto`
+  no briefing desta execução, a IA escolhe sozinha: o redator criativo propõe os momentos e o `next` aplica (passo
+  `imagens`, automático). Com a opção desligada, só quando o usuário pedir, pelo `clip-editor --imagem/--transicoes`
+  (ver `references/tecnico.md`). Ajustar, trocar e tirar é no painel (abas Imagens e Movimento).
 - Escrever enquadramento à mão (`scenes`, `staticCameraX`), mesmo que o usuário peça para corrigir quem aparece: o
   recorte 9:16, as trocas de câmera e o foco em quem fala são automáticos, e a correção é o **Quem aparece** do painel
   (ver `references/painel.md`).

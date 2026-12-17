@@ -87,6 +87,13 @@ def detect(job: Path) -> dict:
     undressed = [c["id"] for c in clips if c.get("human_decision") != "approved" and not is_dressed(job, c)]
     if undressed:
         return {"phase": "dress", "auto": True, "clips": undressed}
+    from clipforge import auto_media
+
+    media = auto_media.pending(job)
+    if media:
+        # Opção da execução no briefing (imagens/transicoes = auto): a IA já escolheu, aqui só se aplica, sem LLM.
+        return {"phase": "imagens", "auto": True,
+                "clips": sorted(set(media.get("imagens") or {}) | set(media.get("transicoes") or []))}
     pending_human = [c["id"] for c in clips if c.get("human_decision") != "approved"]
     to_render = [c["id"] for c in clips if c.get("human_decision") == "approved" and c.get("render_status") != "passed"]
     if to_render:
@@ -278,6 +285,10 @@ def instructions(state: dict, job: Path) -> dict:
     phase = state["phase"]
     again = f"{cf} next --job-dir {j}"
     avisos = descoberta.warnings(job) if phase in ("review", "approve") else []
+    if phase in ("approve", "produce", "adjust", "imagens"):
+        from clipforge import auto_media
+
+        avisos = avisos + auto_media.warnings(job)
     more = {"avisos": avisos} if avisos else {}
     if phase == "curate":
         if not (job / "briefing.json").is_file():
@@ -321,6 +332,9 @@ def instructions(state: dict, job: Path) -> dict:
             "then": f"{cf} curate creative --job-dir {j} {_files('--from', tasks)}",
             "next": again, **more,
         }
+    if phase == "imagens":
+        return {"step": "imagens e transições", "do": "Passo automático (opção do briefing): rode 'next' com --run.",
+                "next": f"{again} --run", **more}
     if phase == "adjust":
         req = arg(prompts.curadoria_dir(job) / "ajustes.json")
         return {
@@ -412,6 +426,17 @@ def main(argv=None) -> int:
             run(cmd + args.ingest_args.split(), log)
         elif phase == "dress":
             run([PY, "-m", "clipforge.clip_editor", "--job-dir", job.as_posix()], log)
+        elif phase == "imagens":
+            from clipforge import auto_media
+
+            res = auto_media.apply(job)
+            log.parent.mkdir(parents=True, exist_ok=True)
+            with log.open("a", encoding="utf-8") as fh:
+                fh.write("\n$ auto_media.apply\n" + json.dumps(res, ensure_ascii=False) + "\n")
+            if detect(job)["phase"] == "imagens":  # nunca gira em falso: o que sobrou fica para o próximo next
+                done.append(phase)
+                state = {**detect(job), "auto": False}
+                break
         elif phase == "triage":
             run([PY, "-m", "clipforge.triage", "--job-dir", job.as_posix(), "--json"], log)
         elif phase == "produce":

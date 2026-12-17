@@ -476,6 +476,8 @@ def creative(job: Path, items: list[dict[str, Any]]) -> dict[str, Any]:
     bf = read(job / "briefing.json") if (job / "briefing.json").is_file() else {}
     errors: list[str] = []
     done = []
+    image_props: dict[str, list[dict[str, Any]]] = {}
+    image_notes: list[str] = []
     for it in items:
         clip = next((c for c in plan["clips"] if c["id"] == it.get("id")), None)
         if clip is None:
@@ -518,6 +520,12 @@ def creative(job: Path, items: list[dict[str, Any]]) -> dict[str, Any]:
             if bad:
                 errors.append(f"{cid}: cue fora do corte (use segundos desde o início do corte, 0–{dur:.1f})")
             pres["editStyle"] = {"style": st["style"], "cues": cues}
+        if "images" in it:
+            from .auto_media import clean_proposals
+            props, perrs = clean_proposals(it["images"])
+            image_notes += [f"{cid}: {e}" for e in perrs]
+            if isinstance(it["images"], list):
+                image_props[cid] = props
         if it.get("social_copy"):
             sc = [p.strip() for p in it["social_copy"]]
             if len(sc) == 2 and not sc[1].endswith(CTA):
@@ -535,6 +543,8 @@ def creative(job: Path, items: list[dict[str, Any]]) -> dict[str, Any]:
             e.partition(": ")[0]: [e.partition(": ")[2]] for e in errors[:-1]})
         return {"ok": False, "errors": errors}
     write(plan_path, plan)
+    from .auto_media import save_proposals
+    save_proposals(job, image_props)
     by_clip: dict[str, list[str]] = {}
     for e in errors:
         cid, _, msg = e.partition(": ")
@@ -546,7 +556,7 @@ def creative(job: Path, items: list[dict[str, Any]]) -> dict[str, Any]:
     from .next import validate
     v = validate(job)
     return {"ok": not errors and v["ok"], "updated": done, "passed": passed, "errors": errors,
-            "validate": v["errors"]}
+            "validate": v["errors"], **({"avisos_imagens": image_notes} if image_notes else {})}
 
 
 BRIEFING_KEYS = {
@@ -576,6 +586,8 @@ def briefing(job: Path, data: dict[str, Any]) -> dict[str, Any]:
         errors.append("'edicao' deve ser natural, dinamico ou misto")
     if data.get("modelo_hook") not in ("minimal", "podcast", "impacto", "editorial"):
         errors.append("'modelo_hook' deve ser minimal, podcast, impacto ou editorial")
+    from .auto_media import briefing_errors
+    errors += briefing_errors(data)
     d = data.get("duracao") or {}
     if d.get("modo") not in ("natural", "bounded", "preferred"):
         errors.append("'duracao.modo' deve ser natural, bounded ou preferred")
