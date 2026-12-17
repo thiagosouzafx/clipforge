@@ -12,7 +12,15 @@ from tempfile import NamedTemporaryFile
 
 
 def read_json(path):
-    return json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    # No Windows, outro processo (painel, antivírus) pode segurar o arquivo por um instante: tenta de novo.
+    p = Path(path)
+    for attempt in range(20):
+        try:
+            return json.loads(p.read_text(encoding="utf-8-sig"))
+        except PermissionError:
+            if attempt == 19:
+                raise
+            time.sleep(0.03 * min(attempt + 1, 10))
 
 
 def digest(value):

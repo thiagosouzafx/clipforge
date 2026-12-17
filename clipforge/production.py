@@ -256,6 +256,7 @@ _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 # não depende do corte; refazer costuma passar.
 _TRANSIENT = ("Could not extract frame from compositor", "Request closed", "was called but not cleared after",
               "Target closed", "Session closed", "Compositor exited",
+              "Timed out evaluating page function", "exceeded rendering the component",
               # O Chromium não abriu a tempo (o Remotion espera 25 s, fixo): PC ocupado ou antivírus.
               "while trying to connect to the browser", "Failed to launch the browser", "Browser closed")
 
@@ -836,7 +837,9 @@ def _run_batch(plan_path, spec_path, workspace, execute, bind, browser, repair, 
             state["source"] = {"identity": current_source, "sha256": source_hash}
             source_meta = probe(source)
             video = next(s for s in source_meta["streams"] if s["codec_type"] == "video")
-            if (video["width"], video["height"]) != (1920, 1080):
+            src_w, src_h = int(video["width"]), int(video["height"])
+            is_shortform_v = item["composition"].endswith("-shortform-vertical")
+            if not is_shortform_v and (src_w, src_h) != (1920, 1080):
                 raise ValueError("Este perfil Remotion usa coordenadas 1920x1080. Configure outro perfil antes de produzir.")
             color_info = classify_color_profile(video)
             pixel_color_flt, color_flags = social_sdr_color_filter(color_info)
@@ -968,7 +971,7 @@ def _run_batch(plan_path, spec_path, workspace, execute, bind, browser, repair, 
                              "-filter_complex", fc, "-map", "[vout]", "-map", "[aout]"],
                             color_flags, master, workspace, log,
                         )
-                validate_video(master, duration, 1920, 1080)
+                validate_video(master, duration, src_w, src_h)
                 if progress:
                     progress.master = master
                     progress.stage("renderizando")
