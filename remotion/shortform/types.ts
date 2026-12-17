@@ -102,14 +102,48 @@ export interface ShortformEditData {
   phraseLook?: Record<string, unknown>;
   /** Capa: visual próprio sobre o do hook + enquadramento da imagem (imgScale, imgX, imgY) e degradê (shade). */
   coverLook?: Record<string, unknown>;
+  /** Composição de duas câmeras: aproximação do quadro de cima (1 = só cobre a altura). */
+  dual?: { zoom?: number } | null;
+  /** Tela dividida com imagem (segundos do corte): faixa em cima, embaixo ou a imagem no quadro todo. */
+  images?: ShortformImage[];
   splitInserts?: Array<{ ref?: string; src?: string; label?: string; start: number; end: number }>;
   splitVideos?: Array<{ ref?: string; src?: string; label?: string; start: number; end: number }>;
 }
 
+export interface ShortformImage {
+  ref?: string;
+  src: string;
+  start: number;
+  end: number;
+  layout?: "top" | "bottom" | "full";
+  credit?: string;
+}
+
+export type TransitionEffect = "flash" | "whip" | "zoom" | "glitch" | "fade";
+
+export interface ShortformTransition {
+  /** Segundo do corte em que a troca acontece. */
+  at: number;
+  effect: TransitionEffect;
+  kind?: string;
+  sound?: string;
+  /** Arquivo em public/ (sfx/transicoes/*.mp3) e segundos até o pico do som. */
+  src?: string;
+  attack?: number;
+  volume?: number;
+}
+
 export interface ShortformTrackPoint {
   t: number;
+  /** Centro do recorte 9:16 (0–1), já com o rosto no terço oposto ao olhar. */
   cx: number;
   cy: number;
+  /** Posição do rosto (0–1); motores antigos não têm e usam cx. */
+  fx?: number;
+  /** Para onde a pessoa olha: -1 esquerda, 0 de frente, 1 direita. */
+  gz?: number;
+  /** 1 no plano aberto com duas pessoas (composição de duas câmeras). */
+  wide?: number;
 }
 
 export const ShortformPropsSchema = z.object({
@@ -129,6 +163,8 @@ export const ShortformPropsSchema = z.object({
   mattingOverlays: z.array(z.any()).optional(),
   cutFrames: z.array(z.number()).optional(),
   sfxSrc: z.string().optional(),
+  /** Transições com efeito e som (presentation.transitions já convertido para segundos do corte). */
+  transitions: z.array(z.any()).optional(),
   isPortraitSource: z.boolean().optional(),
   /** Capa: o quadro limpo (sem legenda, hook animado nem inserts) com o hook diagramado dentro da área 3:4. */
   coverMode: z.boolean().optional(),

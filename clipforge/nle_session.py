@@ -6,6 +6,7 @@ import array
 import base64
 import copy
 import json
+import sys
 from pathlib import Path
 import re
 import shutil
@@ -164,6 +165,7 @@ def style_from_presentation(clip: dict[str, Any]) -> dict[str, Any]:
     hook_model = (pres.get("openingHook") or {}).get("model", "podcast")
     default_elements = {
         "tracking": bool(pres.get("scenes") or pres.get("staticCameraX") is not None),
+        "dualCam": True,  # duas câmeras no plano aberto (topo em quem fala, base 16:9): padrão ligado
         "zoomAuto": True,
         "zoomCuts": True,
         "flashCut": (pres.get("editStyle") or {}).get("style") == "virada",
@@ -343,6 +345,7 @@ def build_shortform_edit_data(
         "inserts": [],
         "splitInserts": split_inserts,
         "splitVideos": [],
+        "images": _image_windows(clip, edl.get("ranges") or []),
         "behind": behind,
         "wordAccents": word_accents,
         "phrases": phrases,
@@ -350,6 +353,12 @@ def build_shortform_edit_data(
         **({"coverLook": text_style["cover"]} if isinstance(text_style.get("cover"), dict) else {}),
         "cenas": [],
     }
+
+
+def _image_windows(clip: dict[str, Any], ranges: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    from .transitions import image_windows
+
+    return image_windows(clip, ranges)
 
 
 def _resolve_clip_ranges(clip: dict[str, Any]) -> list[dict[str, Any]]:
@@ -1124,7 +1133,7 @@ def build_shortform_props(
 
     pub = Path(public_dir) if public_dir is not None else None
     edit_staged = copy.deepcopy(edit_data)
-    for bucket in ("inserts", "behind", "splitInserts", "splitVideos"):
+    for bucket in ("inserts", "behind", "splitInserts", "splitVideos", "images"):
         for item in edit_staged.get(bucket) or []:
             if isinstance(item, dict) and item.get("src"):
                 item["src"] = _stage_media_src(job, cid, item["src"], public_dir=pub)
@@ -1174,7 +1183,18 @@ def build_shortform_props(
         "mattingOverlays": matting_overlays,
         **({"sfxSrc": sfx_src} if sfx_src else {}),
         "cutFrames": cut_frames,
+        "transitions": _transition_points(job, cid),
     }
+
+
+def _transition_points(job: Path, cid: str) -> list[dict[str, Any]]:
+    from .transitions import points_for_job
+
+    try:
+        return points_for_job(job, cid)
+    except Exception as err:  # noqa: BLE001 - transição nunca derruba a prévia nem o render
+        print(f"[clipforge] transições de {cid} ignoradas: {err}", file=sys.stderr)
+        return []
 
 
 def render_fase2_mp4(

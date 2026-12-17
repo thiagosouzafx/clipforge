@@ -61,7 +61,8 @@ class TestFramingTrack(unittest.TestCase):
             write_json(pdir / "track-source.json", {"engine": framing.ENGINE, "start": 10, "end": 20, "points": pts})
             out = ce._remap_track(job, "c", [{"start": 10.0, "end": 11.0}, {"start": 14.0, "end": 16.0}])
         # Emenda em 1,0 s de saída: antes dela, 0,2; depois, 0,8 (pula junto com a imagem).
-        self.assertEqual(out[0], {"t": 0.0, "cx": 0.2, "cy": 0.3})
+        # Motor 4: cada ponto leva também o rosto (fx), o olhar (gz) e se é plano aberto (wide).
+        self.assertEqual(out[0], {"t": 0.0, "cx": 0.2, "cy": 0.3, "fx": 0.2, "gz": 0, "wide": 0})
         before = [p for p in out if p["t"] < 1.0]
         after = [p for p in out if p["t"] >= 1.0]
         self.assertTrue(all(p["cx"] == 0.2 for p in before) and all(p["cx"] == 0.8 for p in after))

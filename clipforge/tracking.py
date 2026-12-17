@@ -224,8 +224,11 @@ def get_onnx_session(model_path: Optional[Path | str] = None) -> ort.InferenceSe
         return _ORT_SESSION
 
     if model_path is None:
-        model_path = Path("models/tracking/yolov5n.onnx")
+        from .framing import MODEL as model_path  # models/ ou, sem ele, a cópia do repositório (vendor/)
     p = Path(model_path)
+    if not p.exists():
+        root = Path(__file__).resolve().parent.parent
+        p = next((c for c in (root / "models/tracking/yolov5n.onnx", root / "vendor/models/yolov5n.onnx") if c.is_file()), p)
     if not p.exists():
         raise FileNotFoundError(f"Modelo ONNX de detecção não encontrado em: {p.resolve()}")
 

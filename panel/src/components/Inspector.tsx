@@ -6,6 +6,7 @@ import { CaptionTextPanel, HookTextPanel, PhraseTextPanel, isLocked, type TextHa
 import { HookMotionPanel, PhraseMotionPanel } from "./MotionEditor";
 import { CoverPanel } from "./CoverPanel";
 import { ZoomPanel, type ZoomHandlers } from "./ZoomPanel";
+import { ImagesPanel, TransitionsPanel, type MediaHandlers } from "./MediaPanel";
 import { fmtDuration, fmtTime } from "../api";
 import { cn } from "../lib";
 import { Button } from "./ui/button";
@@ -180,11 +181,19 @@ function PresetGrid({
   );
 }
 
-const ELEMENTS: { id: string; name: string }[] = [
+const ELEMENTS: { id: string; name: string; title?: string; defaultOn?: boolean }[] = [
   { id: "tracking", name: "Enquadramento automático (rosto e quem fala)" },
+  {
+    id: "dualCam",
+    name: "Duas câmeras no plano aberto",
+    title: "No plano aberto com duas pessoas: em cima quem fala, embaixo o quadro inteiro 16:9.",
+    defaultOn: true,
+  },
   { id: "zoomAuto", name: "Aproximação lenta" },
   { id: "flashCut", name: "Flash e whoosh nos cortes (SFX)" },
 ];
+const elementOn = (els: Record<string, boolean>, el: { id: string; defaultOn?: boolean }) =>
+  el.defaultOn ? els[el.id] !== false : Boolean(els[el.id]);
 
 function HookEditor({ clip, busy, onSave }: { clip: Clip; busy: boolean; onSave: (lines: string[], accent: number) => void }) {
   const [lines, setLines] = useState<string[]>(clip.hook_lines);
@@ -270,12 +279,12 @@ function Effects({ clip, busy, handlers }: { clip: Clip; busy: boolean; handlers
     <ul className="space-y-0.5">
       {ELEMENTS.map((el) => (
         <li key={el.id}>
-          <label className="flex h-7 cursor-pointer items-center gap-2 text-fg">
+          <label className="flex h-7 cursor-pointer items-center gap-2 text-fg" title={el.title}>
             <input
               type="checkbox"
               className="accent-[#F5A524]"
-              disabled={locked}
-              checked={Boolean(els[el.id])}
+              disabled={locked || (el.id === "dualCam" && !els.tracking)}
+              checked={elementOn(els, el)}
               onChange={(e) => handlers.onStyle({ elements: { ...els, [el.id]: e.target.checked } })}
             />
             {el.name}
@@ -376,12 +385,13 @@ function VisualBar({ clip, busy, handlers }: { clip: Clip; busy: boolean; handle
   );
 }
 
-type Tab = "corte" | "legenda" | "hook" | "movimento";
+type Tab = "corte" | "legenda" | "hook" | "movimento" | "imagens";
 const TABS: { id: Tab; label: string }[] = [
   { id: "corte", label: "Corte" },
   { id: "legenda", label: "Legenda" },
   { id: "hook", label: "Hook" },
   { id: "movimento", label: "Movimento" },
+  { id: "imagens", label: "Imagens" },
 ];
 const TAB_KEY = "clipforge.inspector.tab";
 
@@ -425,6 +435,7 @@ export function Inspector({
   textHandlers,
   visualHandlers,
   zoomHandlers,
+  mediaHandlers,
   picking,
 }: {
   clip: Clip;
@@ -434,6 +445,7 @@ export function Inspector({
   textHandlers: TextHandlers;
   visualHandlers: VisualHandlers;
   zoomHandlers: ZoomHandlers;
+  mediaHandlers: MediaHandlers;
   picking: boolean;
 }) {
   const [tab, setTab] = useState<Tab>(() => {
@@ -444,7 +456,7 @@ export function Inspector({
   const hasHook = clip.style_options.headlines.length > 0;
   return (
     <aside className="flex min-h-0 flex-col border-l border-border bg-surface">
-      <div className="flex h-10 shrink-0 items-center justify-between border-b border-border pl-2 pr-2">
+      <div className="flex h-10 shrink-0 items-center justify-between border-b border-border pl-1.5 pr-1">
         <div role="tablist" aria-label="Ajustes do corte" className="flex h-full">
           {TABS.filter((t) => t.id !== "hook" || hasHook).map((t) => (
             <button
@@ -453,8 +465,8 @@ export function Inspector({
               aria-selected={tab === t.id}
               onClick={() => setTab(t.id)}
               className={cn(
-                "relative px-2.5 text-[13px] transition-colors",
-                tab === t.id ? "text-fg after:absolute after:inset-x-2.5 after:bottom-0 after:h-0.5 after:bg-accent" : "text-muted hover:text-fg",
+                "relative px-1.5 text-[13px] transition-colors",
+                tab === t.id ? "text-fg after:absolute after:inset-x-1.5 after:bottom-0 after:h-0.5 after:bg-accent" : "text-muted hover:text-fg",
               )}
             >
               {t.label}
@@ -513,10 +525,18 @@ export function Inspector({
             <Block title="Zoom de ênfase">
               <ZoomPanel clip={clip} busy={busy} picking={picking} handlers={zoomHandlers} />
             </Block>
+            <Block title="Transições com som">
+              <TransitionsPanel clip={clip} busy={busy} handlers={mediaHandlers} />
+            </Block>
             <Block title="Efeitos">
               <Effects clip={clip} busy={busy} handlers={handlers} />
             </Block>
           </>
+        )}
+        {tab === "imagens" && (
+          <Block title="Tela dividida com imagem">
+            <ImagesPanel clip={clip} busy={busy} handlers={mediaHandlers} />
+          </Block>
         )}
       </div>
       <VisualBar clip={clip} busy={busy} handlers={visualHandlers} />

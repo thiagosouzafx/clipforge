@@ -1028,6 +1028,17 @@ class ReviewPanelHandler(BaseHTTPRequestHandler):
             self.send_error(404)
             return
 
+        if path.startswith("/_trabalho/imagens/") or path.startswith("/imagens/"):
+            # Imagens da tela dividida (staticFile na prévia ao vivo).
+            rel = unquote(path.split("imagens/", 1)[1])
+            root = work(self.service.job_dir, "imagens")
+            target = (root / rel).resolve()
+            if not _safe_rel(target, root) or not target.is_file():
+                self.send_error(404)
+                return
+            self._send_bytes(target.read_bytes(), MIME_BY_EXT.get(target.suffix.lower(), "image/jpeg"))
+            return
+
         if path.startswith("/sfx/"):
             clip_id = unquote(path.removeprefix("/sfx/"))
             sfx_file = (work(self.service.job_dir, "sfx") / f"{clip_id}.wav").resolve()
@@ -1125,7 +1136,8 @@ class ReviewPanelHandler(BaseHTTPRequestHandler):
                     "history": ce.history_counts(job, cid)}
         labels = {"edges": "bordas", "silences": "pausas", "span": "trecho", "emphasis": "ênfase", "hook": "hook",
                   "cover": "capa", "style": "estilo", "textstyle": "texto", "visual-all": "visual em todos",
-                  "joins": "emenda", "zoom": "zoom", "word": "correção de palavra", "zoomseg": "ênfase", "gap": "ajuste de pausa", "phrase": "frase em destaque", "hide": "palavra oculta", "framing": "quem aparece"}
+                  "joins": "emenda", "zoom": "zoom", "word": "correção de palavra", "zoomseg": "ênfase", "gap": "ajuste de pausa", "phrase": "frase em destaque", "hide": "palavra oculta", "framing": "quem aparece",
+                  "image": "imagem", "image-edit": "imagem", "transitions": "transições", "transition-mark": "transição"}
         snaps = None
         if action in labels:
             targets = [cid]
@@ -1200,6 +1212,15 @@ class ReviewPanelHandler(BaseHTTPRequestHandler):
             if self.renderer.status().get("running"):
                 raise ValueError("Há um render rodando. Espere terminar ou cancele antes de reabrir um corte.")
             res = ce.reopen_clip(job, cid)
+        elif action == "image":
+            res = ce.add_image(job, cid, payload)
+        elif action == "image-edit":
+            res = ce.update_image(job, cid, str(payload.get("image") or ""), payload)
+        elif action == "transitions":
+            res = ce.set_transitions(job, cid, dict(payload.get("transitions") or {}))
+        elif action == "transition-mark":
+            res = ce.mark_transition(job, cid, float(payload.get("at") or 0.0), payload.get("effect"),
+                                     bool(payload.get("remove")))
         elif action == "visual-default":
             res = {"ok": True, "preset": str(ce.save_project_default(job, cid))}
         else:
@@ -1212,6 +1233,11 @@ class ReviewPanelHandler(BaseHTTPRequestHandler):
             payload = self._read_json_body()
             if path.startswith("/api/clip/"):
                 self._send_json(200, self._clip_edit(path.removeprefix("/api/clip/"), payload))
+                return
+            if path == "/api/images/search":
+                self._send_json(200, clip_editor.search_images(self.service.job_dir, str(payload.get("query") or ""),
+                                                               payload.get("sources") or None,
+                                                               int(payload.get("count") or 8)))
                 return
             if path == "/api/fonts/google":
                 from . import fonts as fontlib

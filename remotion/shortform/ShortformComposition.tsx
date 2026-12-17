@@ -15,6 +15,7 @@ import { useCaptionFonts } from "../captions/fonts";
 import { DEFAULT_PHRASE_MOTION, LEGACY_PHRASE_PRESET, normalizeMotion } from "./motion";
 import { MotionText, groupLines } from "./MotionText";
 import { BehindWordsOverlay, CoverOverlay, CutFlashes, HookIntro, InsertsOverlay, SplitFrameOverlay } from "./ShortformCustomGraphics";
+import { ImageBand, TransitionLayer, activeImage, splitWindow, transitionStyle } from "./ShortformImageSplit";
 import { ShortformScatterCaptions } from "./ShortformScatterCaptions";
 import { ShortformSimpleCaptions } from "./ShortformSimpleCaptions";
 import { ShortformStackedCaptions } from "./ShortformStackedCaptions";
@@ -228,6 +229,72 @@ function interpolateTrackY(track: ShortformTrackPoint[] | undefined, tSec: numbe
   return null;
 }
 
+/** Valor interpolado de um campo do enquadramento (fx = rosto; motores antigos não têm e caem no cx). */
+function interpolateTrackKey(track: ShortformTrackPoint[] | undefined, tSec: number, key: "fx" | "cx"): number | null {
+  if (!track || !track.length) return null;
+  const v = (p: ShortformTrackPoint) => (typeof p[key] === "number" ? (p[key] as number) : p.cx);
+  if (tSec <= track[0].t) return v(track[0]);
+  if (tSec >= track[track.length - 1].t) return v(track[track.length - 1]);
+  for (let i = 0; i < track.length - 1; i++) {
+    const a = track[i];
+    const b = track[i + 1];
+    if (tSec >= a.t && tSec <= b.t) {
+      const u = (tSec - a.t) / Math.max(0.001, b.t - a.t);
+      return v(a) + (v(b) - v(a)) * u;
+    }
+  }
+  return null;
+}
+
+/** Valor de degrau do enquadramento (wide, gz): o do último ponto até o instante. */
+function holdTrack(track: ShortformTrackPoint[] | undefined, tSec: number, key: "wide" | "gz"): number {
+  if (!track || !track.length) return 0;
+  let val = 0;
+  for (const p of track) {
+    if (p.t <= tSec + 1e-6) val = typeof p[key] === "number" ? (p[key] as number) : val;
+    else break;
+  }
+  return val;
+}
+
+/**
+ * Composição de duas câmeras (plano aberto de podcast): em cima, o recorte em quem fala; embaixo, o quadro
+ * inteiro 16:9. Medidas da composição antiga do ClipForge (topo 68,3%, base 1080×608).
+ */
+export const DUAL = { topH: 1312, bottomH: 608, zoom: 1.1, faceY: 0.38 };
+
+const DualCamera: React.FC<{
+  props: ShortformProps;
+  startFromFrame: number;
+  faceX: number;
+  faceY: number;
+  gaze: number;
+  zoomTransform: string;
+}> = ({ props, startFromFrame, faceX, faceY, gaze, zoomTransform }) => {
+  const { topH, bottomH } = DUAL;
+  const zoom = Math.max(1, (props.editData as ShortformEditData | undefined)?.dual?.zoom ?? DUAL.zoom);
+  // Escala da fonte no topo: cobre a altura do topo e aproxima `zoom` vezes.
+  const S = (topH / 1080) * zoom;
+  const visFrac = 1080 / S / 1920; // largura visível no topo, em fração do quadro
+  const camX = (faceX + gaze * (visFrac / 6)) * 1920; // rosto no terço oposto ao olhar, como no 9:16
+  const left = Math.max(1080 - 1920 * S, Math.min(0, 540 - camX * S));
+  const top = Math.max(topH - 1080 * S, Math.min(0, DUAL.faceY * topH - faceY * 1080 * S));
+  return (
+    <>
+      <div style={{ position: "absolute", left: 0, top: 0, width: 1080, height: topH, overflow: "hidden" }}>
+        <AbsoluteFill style={{ transform: zoomTransform, transformOrigin: "50% 40%" }}>
+          <div style={{ position: "absolute", left, top, width: 1920 * S, height: 1080 * S }}>
+            <SourceVideo props={props} startFromFrame={startFromFrame} style={{ width: "100%", height: "100%" }} />
+          </div>
+        </AbsoluteFill>
+      </div>
+      <div style={{ position: "absolute", left: 0, top: topH, width: 1080, height: bottomH, overflow: "hidden", background: "#000" }}>
+        <SourceVideo props={props} startFromFrame={startFromFrame} style={{ width: 1080, height: bottomH, objectFit: "cover" }} />
+      </div>
+    </>
+  );
+};
+
 type ZoomCut = NonNullable<ShortformEditData["zoomCuts"]>[number];
 
 /** Zoom ativo neste frame (ou null). */
@@ -420,10 +487,27 @@ export const ShortformComposition: React.FC<ShortformProps> = (props) => {
     return `${Math.max(10, Math.min(90, fx)).toFixed(1)}% ${fy.toFixed(1)}%`;
   })();
 
+  // Duas câmeras: plano aberto com duas pessoas (o enquadramento marca "wide"), elemento ligado (padrão) e sem
+  // imagem de tela dividida no momento. Na capa fica o quadro normal.
+  const dualOn =
+    !cover &&
+    !usePortraitContain &&
+    elems.dualCam !== false &&
+    autoFraming &&
+    !(Array.isArray(props.scenes) && props.scenes.length) &&
+    holdTrack(props.track, clipSec, "wide") === 1;
   const hasMatte = Array.isArray(props.mattingOverlays) && props.mattingOverlays.some((m: any) => !m.fallback && m.matteSrc);
   const activeCueInsert = (editData.splitInserts || []).find((c) => clipSec >= c.start && clipSec <= c.end);
   const activeSplitVid = (editData.splitVideos || []).find((c) => clipSec >= c.start && clipSec <= c.end);
   const activeSplitSrc = activeSplitVid?.src || activeCueInsert?.src;
+  // Tela dividida com imagem (painel › Imagens): faixa em cima/embaixo empurra a pessoa para o resto do quadro.
+  const image = cover ? null : activeImage(editData.images, clipSec);
+  const splitImg = image && image.layout !== "full" ? image : null;
+  const dual = dualOn && !activeSplitSrc && !splitImg;
+  const win = splitImg
+    ? splitWindow(splitImg.layout === "bottom" ? "bottom" : "top", interpolateTrackY(props.track, clipSec) ?? 0.33)
+    : null;
+  const fxStyle = cover ? undefined : transitionStyle(props.transitions as any, frame, fps);
   // Flash + whoosh só com o elemento "Flash nos cortes" ligado, e espaçados (>= 3 s): as
   // micro-emendas da remoção de pausas nunca piscam em sequência.
   const cutFrames = React.useMemo(() => {
@@ -447,7 +531,8 @@ export const ShortformComposition: React.FC<ShortformProps> = (props) => {
       editData.hook?.style !== "none" &&
       clipSec <= (hookLook?.endSec ?? (editData.hook?.endSec || 4.2)),
   );
-  const captionBottomPct = hookActive ? 25 : 22;
+  // Nas duas câmeras a legenda fica logo acima da emenda, sem cobrir o quadro de baixo.
+  const captionBottomPct = dual ? 34 : splitImg?.layout === "bottom" ? 42 : hookActive ? 25 : 22;
   const phraseActive = phrases.some((ph) => clipSec >= ph.start - 0.05 && clipSec <= ph.end + PHRASE_TAIL_SEC);
 
   return (
@@ -464,6 +549,19 @@ export const ShortformComposition: React.FC<ShortformProps> = (props) => {
             : undefined
         }
       >
+      <AbsoluteFill style={fxStyle}>
+      {dual ? (
+        <DualCamera
+          props={props}
+          startFromFrame={startFromFrame}
+          faceX={interpolateTrackKey(props.track, clipSec, "fx") ?? camX / 1920}
+          faceY={interpolateTrackY(props.track, clipSec) ?? 0.4}
+          gaze={holdTrack(props.track, clipSec, "gz")}
+          zoomTransform={zoomTransform}
+        />
+      ) : (
+      <div style={win ? { position: "absolute", left: 0, width: 1080, top: win.top, height: win.height, overflow: "hidden" } : { position: "absolute", inset: 0 }}>
+      <div style={{ position: "absolute", left: 0, top: win ? win.inner : 0, width: 1080, height: 1920 }}>
       <AbsoluteFill
         style={{
           transform: zoomTransform,
@@ -479,13 +577,18 @@ export const ShortformComposition: React.FC<ShortformProps> = (props) => {
           </div>
         )}
       </AbsoluteFill>
+      </div>
+      </div>
+      )}
+      {image && <ImageBand image={image} sec={clipSec} showCredit={elems.imageCredit !== false} />}
+      </AbsoluteFill>
       </AbsoluteFill>
 
-      {!cover && Array.isArray(editData.behind) && editData.behind.length > 0 && (
+      {!cover && !dual && !image && Array.isArray(editData.behind) && editData.behind.length > 0 && (
         <BehindWordsOverlay entries={editData.behind} accent={accent} />
       )}
 
-      {hasMatte && !cover &&
+      {hasMatte && !cover && !dual && !image &&
         props.mattingOverlays!.map((ov: any, i: number) =>
           ov.fallback || !ov.matteSrc ? null : (
             <Sequence key={i} from={ov.startFrame} durationInFrames={Math.max(1, ov.endFrame - ov.startFrame)}>
@@ -519,7 +622,9 @@ export const ShortformComposition: React.FC<ShortformProps> = (props) => {
         style={{
           background:
             // Só na base, atrás das legendas. Sem vinheta no topo: o hook usa a própria sombra/fundo.
-            "linear-gradient(180deg, rgba(6,8,15,0) 58%, rgba(6,8,15,0.72) 100%)",
+            dual
+              ? "linear-gradient(180deg, rgba(6,8,15,0) 50%, rgba(6,8,15,0.55) 68.3%, rgba(6,8,15,0) 68.4%)"
+              : "linear-gradient(180deg, rgba(6,8,15,0) 58%, rgba(6,8,15,0.72) 100%)",
           pointerEvents: "none",
           zIndex: 30,
         }}
@@ -565,6 +670,7 @@ export const ShortformComposition: React.FC<ShortformProps> = (props) => {
       )}
 
       <CutFlashes cutFrames={cutFrames} />
+      <TransitionLayer list={props.transitions as any} frame={frame} fps={fps} />
       </>)}
       {!cover && editData.soundtrack?.enabled && editData.soundtrack?.file && (
         <Audio

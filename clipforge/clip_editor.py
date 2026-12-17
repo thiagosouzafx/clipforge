@@ -25,6 +25,7 @@ from .jobpaths import work
 from .caption_director import export_shortform_caption_data, extract_output_words_from_clip
 from .gatekeeper import Gatekeeper, editorial_digest, calculate_approval_snapshot
 from .nle_session import (
+    _transition_points,
     HOOK_MODEL_TO_SHORTFORM,
     SHORTFORM_TO_CLIPFORGE_CAP,
     SHORTFORM_TO_HOOK_MODEL,
@@ -317,7 +318,7 @@ def _frame(t: float) -> float:
 # continua valendo; só o render fica por refazer. Qualquer outra chave (hook, ênfases, estilo de edição, palavras,
 # trechos) derruba a aprovação, como antes.
 TECHNICAL_KEYS = frozenset({"textStyle", "zoom", "shortformStyle", "framingLocks", "coverFrame", "captionPreset",
-                            "joins", "scenes", "staticCameraX"})
+                            "joins", "scenes", "staticCameraX", "transitions", "imageSegments"})
 
 
 def technical_only(ranges: Any, presentation: dict[str, Any] | None, fields: dict[str, Any] | None) -> bool:
@@ -726,10 +727,41 @@ def ensure_source_track(job: Path, cid: str, entry: dict[str, Any], start: float
               if float(w["end"]) >= a and float(w["start"]) <= b]
     keep = [(float(r["start"]) - h0, float(r["end"]) - h0) for r in ranges] if ranges else None
     res = framing.analyze(proxy, a - h0, b - h0, speech, keep=keep)
+    (preview_dir(job, cid) / "track-error.json").unlink(missing_ok=True)
     write_json(out, {"engine": framing.ENGINE, "start": a, "end": b,
                      "keep": [[round(float(r["start"]), 3), round(float(r["end"]), 3)] for r in ranges or []],
                      "shots": [{**sh, "start": round(h0 + sh["start"], 3), "end": round(h0 + sh["end"], 3)} for sh in res["shots"]],
-                     "points": [{"ts": round(h0 + p["t"], 3), "cx": p["cx"], "cy": p["cy"]} for p in res["points"]]})
+                     "points": [{"ts": round(h0 + p["t"], 3), **{k: v for k, v in p.items() if k != "t"}}
+                                for p in res["points"]],
+                     **({"voices": [[round(h0 + a, 3), round(h0 + b, 3), v] for a, b, v in res["voices"]]}
+                        if res.get("voices") else {})})
+
+
+def framing_failed(job: Path, cid: str, err: BaseException) -> None:
+    """Enquadramento automático falhou: a prévia e o render seguem (câmera no centro), mas o painel e o `next`
+    mostram o motivo. Antes isso só ia para o log do painel e ninguém via."""
+    msg = f"{type(err).__name__}: {err}"
+    print(f"[{cid}] enquadramento automático indisponível: {msg}", file=sys.stderr)
+    try:
+        write_json(preview_dir(job, cid) / "track-error.json", {"error": msg, "at": _now()})
+    except OSError:
+        pass
+
+
+def framing_warning(job: Path, cid: str) -> str | None:
+    """Aviso para o usuário quando o enquadramento automático do corte não rodou."""
+    f = preview_dir(job, cid) / "track-error.json"
+    if not f.is_file():
+        return None
+    try:
+        err = read_json(f).get("error", "")
+    except (OSError, ValueError):
+        err = ""
+    if "onnx" in err.lower() or "não encontrado" in err or "No such file" in err:
+        hint = "rode `clipforge doctor` (falta o modelo de detecção)"
+    else:
+        hint = "rode `clipforge doctor`; se tudo estiver verde, use Avançado → Refazer enquadramento"
+    return f"Enquadramento automático não rodou neste corte (câmera no centro): {err}. Para corrigir, {hint}."
 
 
 def ensure_framing(job: Path, cid: str) -> None:
@@ -749,7 +781,7 @@ def ensure_framing(job: Path, cid: str) -> None:
         ensure_source_track(job, cid, entry, min(float(r["start"]) for r in ranges), max(float(r["end"]) for r in ranges),
                             ranges, refresh=clip.get("human_decision") != "approved")
     except Exception as err:  # sem enquadramento a câmera fica no centro; não derruba prévia nem render
-        print(f"[{cid}] enquadramento automático indisponível: {err}", file=sys.stderr)
+        framing_failed(job, cid, err)
 
 
 def refresh_framing(job: Path, cid: str) -> dict[str, Any]:
@@ -816,7 +848,7 @@ def dress_clip(job: Path, cid: str, preset: dict[str, Any], *, workspace: Path) 
         try:
             ensure_source_track(job, cid, entry, ranges[0]["start"], ranges[-1]["end"], ranges, force=True)
         except Exception as err:  # enquadramento é opcional: sem ele a câmera fica no centro
-            print(f"[{cid}] enquadramento automático indisponível: {err}", file=sys.stderr)
+            framing_failed(job, cid, err)
     save_clip(
         job,
         cid,
@@ -1412,6 +1444,127 @@ def set_zoom(job: Path, cid: str, patch: dict[str, Any]) -> dict[str, Any]:
     return save_clip(job, cid, presentation={"zoom": z, "shortformStyle": sf})
 
 
+# --- Tela dividida com imagens e transições (painel › Imagens / Transições) -----------------------------------
+
+def _out_ranges(job: Path, clip: dict[str, Any]) -> list[dict[str, Any]]:
+    return load_edl(job, clip)["ranges"]
+
+
+def image_dir(job: Path, cid: str) -> Path:
+    return work(job, "imagens") / cid
+
+
+def search_images(job: Path, query: str, sources: list[str] | None = None, count: int = 8) -> dict[str, Any]:
+    from .media_search import available_sources, search_candidates
+
+    q = " ".join(str(query or "").split())[:120]
+    if not q:
+        raise ValueError("Escreva o que procurar.")
+    res = search_candidates(q, sources=sources or None, count=max(1, min(int(count or 8), 20)), workspace=REPO)
+    return {**res, "query": q, "sources": available_sources(REPO)}
+
+
+def add_image(job: Path, cid: str, payload: dict[str, Any]) -> dict[str, Any]:
+    """Baixa a imagem escolhida (ou a enviada do computador) e abre uma janela de tela dividida no cursor.
+
+    payload: item (resultado de search_images) ou upload {name, data(base64)}; at (s do corte), dur, layout."""
+    import base64
+    import hashlib
+
+    from .media_search import _ext_from_bytes, download_image, is_image_bytes
+    from .transitions import IMAGE_LAYOUTS, out_to_src
+
+    clip = _clip(read_json(_plan_path(job)), cid)
+    ranges = _out_ranges(job, clip)
+    total = sum(float(r["end"]) - float(r["start"]) for r in ranges)
+    at = max(0.0, min(float(payload.get("at") or 0.0), max(0.0, total - 0.5)))
+    dur = max(0.6, min(float(payload.get("dur") or 3.0), 20.0))
+    layout = payload.get("layout") if payload.get("layout") in IMAGE_LAYOUTS else "top"
+    folder = image_dir(job, cid)
+    folder.mkdir(parents=True, exist_ok=True)
+    item = dict(payload.get("item") or {})
+    up = payload.get("upload") or None
+    if up:
+        data = base64.b64decode(str(up.get("data") or "").split(",")[-1], validate=False)
+        if len(data) > 15_000_000 or not is_image_bytes(data):
+            raise ValueError("Envie um JPG, PNG, WebP ou GIF de até 15 MB.")
+        name = f"img-{hashlib.sha1(data).hexdigest()[:10]}{_ext_from_bytes(data)}"
+        (folder / name).write_bytes(data)
+        path = folder / name
+        item = {"source": "upload", "credit": "", "license": "própria", "page": ""}
+    elif item.get("url"):
+        tag = hashlib.sha1(str(item["url"]).encode()).hexdigest()[:10]
+        path = download_image(item, folder / f"img-{tag}", workspace=REPO)
+    else:
+        raise ValueError("Escolha uma imagem da busca ou envie uma do computador.")
+    a = out_to_src(ranges, at)
+    b = out_to_src(ranges, min(total, at + dur))
+    seg = {"id": f"img-{int(time.time() * 1000) % 10**9}", "sourceStart": round(a, 3), "sourceEnd": round(b, 3),
+           "src": path.relative_to(job).as_posix(), "layout": layout,
+           "credit": str(item.get("credit") or "")[:60], "license": str(item.get("license") or "")[:40],
+           "page": str(item.get("page") or "")[:300], "origin": str(item.get("source") or "")}
+    if payload.get("query"):
+        seg["query"] = str(payload["query"])[:120]
+    segs = [x for x in (clip.get("presentation") or {}).get("imageSegments") or []
+            if x["sourceEnd"] <= seg["sourceStart"] + 0.05 or x["sourceStart"] >= seg["sourceEnd"] - 0.05]
+    segs = sorted(segs + [seg], key=lambda x: x["sourceStart"])
+    return {**save_clip(job, cid, presentation={"imageSegments": segs}), "image": seg}
+
+
+def update_image(job: Path, cid: str, image_id: str, patch: dict[str, Any]) -> dict[str, Any]:
+    from .transitions import IMAGE_LAYOUTS, out_to_src, src_to_out
+
+    clip = _clip(read_json(_plan_path(job)), cid)
+    segs = [dict(x) for x in (clip.get("presentation") or {}).get("imageSegments") or []]
+    seg = next((x for x in segs if x.get("id") == image_id), None)
+    if seg is None:
+        raise ValueError("Imagem não encontrada neste corte.")
+    if patch.get("remove"):
+        segs = [x for x in segs if x is not seg]
+    else:
+        if patch.get("layout") in IMAGE_LAYOUTS:
+            seg["layout"] = patch["layout"]
+        if "showCredit" in patch:
+            seg["hideCredit"] = not bool(patch["showCredit"])
+        if patch.get("dur") is not None or patch.get("at") is not None:
+            ranges = _out_ranges(job, clip)
+            total = sum(float(r["end"]) - float(r["start"]) for r in ranges)
+            o0 = src_to_out(ranges, seg["sourceStart"]) or 0.0
+            o1 = src_to_out(ranges, seg["sourceEnd"]) or (o0 + 3.0)
+            if patch.get("at") is not None:
+                o1, o0 = float(patch["at"]) + (o1 - o0), float(patch["at"])
+            if patch.get("dur") is not None:
+                o1 = o0 + max(0.6, min(20.0, float(patch["dur"])))
+            o0, o1 = max(0.0, o0), min(total, o1)
+            seg["sourceStart"], seg["sourceEnd"] = round(out_to_src(ranges, o0), 3), round(out_to_src(ranges, o1), 3)
+    return save_clip(job, cid, presentation={"imageSegments": segs or None})
+
+
+def set_transitions(job: Path, cid: str, patch: dict[str, Any]) -> dict[str, Any]:
+    from .transitions import clean_patch, config_of
+
+    clip = _clip(read_json(_plan_path(job)), cid)
+    return save_clip(job, cid, presentation={"transitions": clean_patch(config_of(clip), patch)})
+
+
+def mark_transition(job: Path, cid: str, at: float, effect: str | None = None, remove: bool = False) -> dict[str, Any]:
+    """Transição à mão no cursor (s do corte). Perto (< 0,4 s) de uma já marcada: troca o efeito ou tira."""
+    from .transitions import EFFECTS, config_of, out_to_src
+
+    clip = _clip(read_json(_plan_path(job)), cid)
+    cfg = config_of(clip)
+    t = round(out_to_src(_out_ranges(job, clip), float(at)), 3)
+    near = [m for m in cfg["marks"] if abs(float(m.get("source", -99)) - t) < 0.4]
+    marks = [m for m in cfg["marks"] if m not in near]
+    if not remove and not (near and effect is None):
+        m = {"source": t}
+        if effect in EFFECTS:
+            m["effect"] = effect
+        marks.append(m)
+    cfg["marks"] = sorted(marks, key=lambda m: float(m["source"]))
+    return save_clip(job, cid, presentation={"transitions": cfg})
+
+
 def toggle_zoom_segment(job: Path, cid: str, start: float, end: float, on: bool | None = None,
                         override: dict[str, Any] | None = None) -> dict[str, Any]:
     """Liga/desliga a ênfase (punch-in) num trecho entre cortes; override opcional de âncora/intensidade."""
@@ -1532,11 +1685,19 @@ def trim_gap(job: Path, cid: str, start: float, end: float, new_start: float, ne
 
 # --------------------------------------------------------------------------- player props
 
+def _pt(points: list[dict[str, Any]], ts: float) -> dict[str, Any]:
+    """O enquadramento completo num instante: posições interpoladas e os degraus (plano aberto, olhar) do momento."""
+    from .framing import track_at, track_hold
+
+    return {"ts": ts, "cx": track_at(points, ts), "cy": track_at(points, ts, "cy"), "fx": track_at(points, ts, "fx"),
+            "gz": int(track_hold(points, ts, "gz", 0)), "wide": int(track_hold(points, ts, "wide", 0))}
+
+
 def lock_track(data: dict[str, Any], locks: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Aplica "quem aparece" (fixado no painel) aos planos abertos; planos de uma pessoa ficam como estão.
 
     locks: [{from: segundo da fonte, side: left|right|auto}] em ordem; cada um vale até o próximo."""
-    from .framing import track_at
+    from .framing import THIRD
 
     orig = data.get("points", [])
     pts = list(orig)
@@ -1550,16 +1711,20 @@ def lock_track(data: dict[str, Any], locks: list[dict[str, Any]]) -> list[dict[s
             side = next((k["side"] for k in reversed(locks) if float(k["from"]) <= a + 1e-3), "auto")
             if side == "auto":
                 continue
-            cx = people[0] if side == "left" else people[-1]
-            cy = min(orig, key=lambda p: abs(p["cx"] - cx)).get("cy", 0.4)
+            k = 0 if side == "left" else len(people) - 1
+            fx = people[k]
+            gz = (shot.get("gaze") or [0] * len(people))[k]
+            cx = fx + THIRD * gz
+            cy = min(orig, key=lambda p: abs(p.get("fx", p["cx"]) - fx)).get("cy", 0.4)
             end = b - 0.001
-            tail = [{"ts": b, "cx": track_at(orig, b), "cy": track_at(orig, b, "cy")}] if b < s1 else []
+            tail = [_pt(orig, b)] if b < s1 else []
             pts = [p for p in pts if not a - 1e-4 <= float(p["ts"]) < b - 1e-4]
             if a > s0:  # troca no meio do plano: segura o enquadramento anterior até um instante antes
-                pts.append({"ts": a - 0.001, "cx": track_at(orig, a - 0.001), "cy": track_at(orig, a - 0.001, "cy")}
+                pts.append(_pt(orig, a - 0.001)
                            if not any(abs(p["ts"] - (a - 0.001)) < 1e-4 for p in pts) else
                            next(p for p in pts if abs(p["ts"] - (a - 0.001)) < 1e-4))
-            pts += [{"ts": a, "cx": cx, "cy": cy}, {"ts": end, "cx": cx, "cy": cy}, *tail]
+            look = {"cx": cx, "cy": cy, "fx": fx, "gz": gz, "wide": 1}
+            pts += [{"ts": a, **look}, {"ts": end, **look}, *tail]
             pts.sort(key=lambda p: float(p["ts"]))
     return pts
 
@@ -1603,12 +1768,12 @@ def _remap_track(job: Path, cid: str, ranges: list[dict[str, Any]], joins: dict[
     out: list[dict[str, Any]] = []
     cur = 0.0
     for a, b in joins_mod.video_ranges(ranges, joins):
-        inner = [p for p in pts if a < float(p["ts"]) < b]
-        rows = [(a, track_at(pts, a), track_at(pts, a, "cy"))]
-        rows += [(float(p["ts"]), float(p["cx"]), float(p.get("cy", 0.4))) for p in inner]
-        rows.append((b - 0.001, track_at(pts, b - 0.001), track_at(pts, b - 0.001, "cy")))
-        for ts, cx, cy in rows:
-            out.append({"t": round(cur + ts - a, 3), "cx": round(cx, 4), "cy": round(cy, 4)})
+        inner = [_pt(pts, float(p["ts"])) | {k: p[k] for k in ("cx", "cy", "fx", "gz", "wide") if k in p}
+                 for p in pts if a < float(p["ts"]) < b]
+        for row in [_pt(pts, a), *inner, _pt(pts, b - 0.001)]:
+            out.append({"t": round(cur + float(row["ts"]) - a, 3), "cx": round(float(row["cx"]), 4),
+                        "cy": round(float(row["cy"]), 4), "fx": round(float(row["fx"]), 4),
+                        "gz": int(row["gz"]), "wide": int(row["wide"])})
         cur += b - a
     return out
 
@@ -1647,8 +1812,10 @@ def player_props(job: Path, cid: str) -> dict[str, Any]:
         "cues": read_json(pdir / "caption-cues.json") if (pdir / "caption-cues.json").is_file() else [],
         "editData": read_json(pdir / "edit-data.json"),
         "track": _remap_track(job, cid, ranges, joins_mod.joins_of(pres)),
+        **({"framingWarning": w} if (w := framing_warning(job, cid)) else {}),
         "mattingOverlays": [],
         "cutFrames": [round(row["video_start_in_output"] * FPS) for row in tl[1:]],
+        "transitions": _transition_points(job, cid),
         **({"sfxSrc": f"sfx/{cid}"} if sfx.is_file() and sfx.stat().st_size > 44 else {}),
         # Imagem e áudio em trilhas separadas: o J/L-cut desloca só o corte de imagem.
         "segments": [
@@ -1806,7 +1973,40 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--repair-words", choices=["check", "apply"], help="Palavras comidas pelo corte de silêncio: listar ou devolver.")
     p.add_argument("--refazer-enquadramento", nargs="+", metavar="CORTE",
                    help="Refaz o enquadramento automático destes cortes (id ou número), sem aprovar nem renderizar.")
+    p.add_argument("--imagem", metavar="CORTE", help="Tela dividida: busca uma imagem e coloca neste corte (só com pedido do usuário).")
+    p.add_argument("--busca", help="Com --imagem: o que procurar (ex.: \"Jerusalém antiga\").")
+    p.add_argument("--em", type=float, default=0.0, help="Com --imagem: segundo do corte editado onde a imagem entra.")
+    p.add_argument("--dur", type=float, default=3.0, help="Com --imagem: duração em segundos (padrão 3).")
+    p.add_argument("--posicao", choices=["top", "bottom", "full"], default="top", help="Com --imagem: em cima, embaixo ou tela cheia.")
+    p.add_argument("--fontes", help="Com --imagem: fontes separadas por vírgula (wikimedia,openverse,archive,unsplash,pexels,google).")
+    p.add_argument("--transicoes", metavar="CORTE", help="Liga transições com som neste corte (só com pedido do usuário).")
+    p.add_argument("--efeito", choices=["off", "flash", "whip", "zoom", "glitch", "fade"], default="flash")
+    p.add_argument("--onde", default="images", help="Com --transicoes: images,cameras,cuts (vírgulas).")
+    p.add_argument("--som", default="auto", help="Com --transicoes: auto, none ou um som (whoosh, swish, impacto...).")
     args = p.parse_args(argv)
+
+    def _cid(want: str) -> str:
+        plan = read_json(_plan_path(args.job_dir))
+        num = want.isdigit() and int(want)
+        return next(c["id"] for c in plan["clips"] if c["id"] == want or (num and c["id"].startswith(f"clip-{num:02d}-")))
+
+    if args.imagem:
+        cid = _cid(args.imagem)
+        found = search_images(args.job_dir, args.busca or "", args.fontes.split(",") if args.fontes else None, 6)
+        if not found["items"]:
+            print(json.dumps({"erro": "nenhuma imagem encontrada", "fontes": found["errors"]}, ensure_ascii=False))
+            return 1
+        res = add_image(args.job_dir, cid, {"item": found["items"][0], "at": args.em, "dur": args.dur,
+                                            "layout": args.posicao, "query": found["query"]})
+        print(json.dumps({"corte": cid, "imagem": res["image"], "outras_opcoes": len(found["items"]) - 1,
+                          "dica": "O usuário troca a imagem, a posição ou tira na aba Imagens do painel."}, ensure_ascii=False))
+        return 0
+    if args.transicoes:
+        cid = _cid(args.transicoes)
+        onde = {k: k in args.onde.split(",") for k in ("images", "cameras", "cuts")}
+        set_transitions(args.job_dir, cid, {"effect": args.efeito, "sound": args.som, "at": onde})
+        print(json.dumps({"corte": cid, "transicoes": args.efeito, "onde": onde, "som": args.som}, ensure_ascii=False))
+        return 0
     if args.refazer_enquadramento:
         plan = read_json(_plan_path(args.job_dir))
         done = []

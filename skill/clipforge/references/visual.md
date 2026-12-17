@@ -25,6 +25,14 @@ O hook tem 1 a 3 linhas e no máximo 9 palavras, sai aos ~8 s. `rotulo` é o tex
 | `relato` | Memória, testemunho, vulnerabilidade. |
 | `cadencia` | Enumeração, contraste, progressão. |
 
+## Opcionais por execução (pergunte só se o usuário trouxer o assunto)
+- **Imagens na tela dividida** (como na edvid): o usuário escolhe no painel, aba Imagens. Se ele pedir para você
+  colocar, use `clip-editor --imagem` (ver `tecnico.md`) só nos momentos que ele indicar ou em poucos cortes, e avise
+  que ele troca ou tira no painel. Não é para todos os cortes.
+- **Transições com efeito e som**: painel → Movimento → Transições com som. Se ele pedir para todos os cortes, use
+  `clip-editor --transicoes` em cada um.
+- **Duas câmeras no plano aberto**: ligado por padrão; desliga no painel.
+
 ## Legenda e visual do canal
 Vêm do preset do canal (`presets/<nome>.yaml`, ex.: `ivp-culto`), aplicado automaticamente na fase `dress`.
 O usuário muda no painel e salva como padrão. Fundo com gradiente só embaixo (atrás da legenda), nunca em cima.

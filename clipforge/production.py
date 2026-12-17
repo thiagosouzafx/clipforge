@@ -1020,7 +1020,7 @@ def _run_batch(plan_path, spec_path, workspace, execute, bind, browser, repair, 
                 if valid_overlays:
                     props["mattingOverlays"] = valid_overlays
                 ed_props = props.get("editData") if isinstance(props.get("editData"), dict) else {}
-                for bucket in ("inserts", "behind", "splitInserts", "splitVideos"):
+                for bucket in ("inserts", "behind", "splitInserts", "splitVideos", "images"):
                     for entry_it in ed_props.get(bucket) or []:
                         if isinstance(entry_it, dict) and entry_it.get("src"):
                             rel_s = str(entry_it["src"]).lstrip("/")

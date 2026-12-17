@@ -50,6 +50,60 @@ export interface Clip {
   zoom?: ZoomCfg;
   zoom_segments?: ZoomSegment[];
   joins?: Joins;
+  images?: ClipImage[];
+  transitions?: TransitionsCfg;
+}
+
+export type ImageLayout = "top" | "bottom" | "full";
+
+/** Imagem da tela dividida (start/end já em segundos do corte editado). */
+export interface ClipImage {
+  id: string;
+  src: string;
+  layout: ImageLayout;
+  start: number | null;
+  end: number | null;
+  credit?: string;
+  license?: string;
+  page?: string;
+  origin?: string;
+  query?: string;
+}
+
+export type TransitionEffect = "off" | "flash" | "whip" | "zoom" | "glitch" | "fade";
+
+export interface TransitionsCfg {
+  effect: TransitionEffect;
+  sound: string;
+  volume: number;
+  at: { images: boolean; cameras: boolean; cuts: boolean };
+  marks: { source: number; effect?: TransitionEffect }[];
+}
+
+export interface ImageCandidate {
+  source: string;
+  url: string;
+  thumb: string;
+  page?: string;
+  credit?: string;
+  license?: string;
+  track?: string;
+  width?: number;
+  height?: number;
+}
+
+export interface ImageSource {
+  id: string;
+  name: string;
+  ready: boolean;
+  needs: string[];
+}
+
+export interface ImageSearch {
+  items: ImageCandidate[];
+  errors: Record<string, string>;
+  query: string;
+  sources: ImageSource[];
 }
 
 export interface TextLook {
@@ -356,6 +410,7 @@ export const api = {
       "/api/settings-import",
       { code, ...opts },
     ),
+  searchImages: (query: string, sources?: string[]) => call<ImageSearch>("/api/images/search", { query, sources }),
   edit: (action: string, id: string, body: Record<string, unknown> = {}) =>
     call<EditResult>(`/api/clip/${action}`, { id, ...body }),
 };

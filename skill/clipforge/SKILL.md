@@ -95,6 +95,8 @@ Para cada item de `subagents`:
 - Publicar ou enviar vídeo para fora da máquina.
 - Pular o B ou o C, ou usar o mesmo subagente para A, B e C.
 - Mudar código do ClipForge para "fazer passar". Se algo quebrou, veja "Problemas" e conte ao usuário.
+- Colocar imagens ou transições sem o usuário pedir. Quando ele pedir, só pelo `clip-editor --imagem/--transicoes`
+  (ver `references/tecnico.md`); ajustar e tirar é no painel.
 - Escrever enquadramento à mão (`scenes`, `staticCameraX`), mesmo que o usuário peça para corrigir quem aparece: o
   recorte 9:16, as trocas de câmera e o foco em quem fala são automáticos, e a correção é o **Quem aparece** do painel
   (ver `references/painel.md`).

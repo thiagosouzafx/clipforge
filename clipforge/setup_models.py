@@ -1,6 +1,6 @@
 """Baixa os modelos locais que o ClipForge usa (idempotente).
 
-    python -m clipforge.setup_models            # Parakeet v3 INT8 (transcrição) + RVM (recorte)
+    python -m clipforge.setup_models            # Parakeet v3 INT8 (transcrição) + RVM (recorte) + diarização
     python -m clipforge.setup_models --check    # só verifica
 """
 
@@ -55,22 +55,37 @@ def main(argv=None) -> int:
     p.add_argument("--check", action="store_true")
     args = p.parse_args(argv)
     os.chdir(ROOT)  # caminhos relativos à raiz do ClipForge, de qualquer pasta
+    from . import diarize
+
+    failed: list[str] = []
     if not args.check:
-        if not parakeet_ok():
-            get_parakeet()
+        # O detector do enquadramento primeiro e sem internet (vem no repositório): uma falha de download nos
+        # outros modelos não pode deixar o enquadramento desligado, como acontecia antes.
         if not YOLO_PATH.is_file() and YOLO_VENDOR.is_file():
             YOLO_PATH.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(YOLO_VENDOR, YOLO_PATH)
-        if not RVM_PATH.is_file():
-            download(RVM_URL, RVM_PATH)
+        for name, ok, get in (("parakeet", parakeet_ok, get_parakeet),
+                              ("rvm", RVM_PATH.is_file, lambda: download(RVM_URL, RVM_PATH)),
+                              ("diarizacao", diarize.available, lambda: diarize.download(
+                                  lambda m: print(m, file=sys.stderr)))):
+            if ok():
+                continue
+            try:
+                get()
+            except Exception as err:  # noqa: BLE001 - segue com os outros; o doctor mostra o que faltou
+                failed.append(name)
+                print(f"Falhou ao baixar {name}: {err}", file=sys.stderr)
     try:
         import sherpa_onnx  # noqa: F401
         sherpa = True
     except ImportError:
         sherpa = False
-    status = {"parakeet_model": parakeet_ok(), "sherpa_onnx": sherpa, "rvm": RVM_PATH.is_file()}
+    status = {"parakeet_model": parakeet_ok(), "sherpa_onnx": sherpa, "rvm": RVM_PATH.is_file(),
+              "tracking": YOLO_PATH.is_file() or YOLO_VENDOR.is_file(),
+              "diarizacao": diarize.available()}
     print(json.dumps(status))
-    return 0 if all(status.values()) else 1
+    # A diarização é opcional (sem ela o enquadramento segue pela boca): não reprova a instalação.
+    return 0 if all(v for k, v in status.items() if k != "diarizacao") else 1
 
 
 if __name__ == "__main__":

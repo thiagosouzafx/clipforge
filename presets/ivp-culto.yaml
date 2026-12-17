@@ -8,6 +8,7 @@ style:
   accent: "#ff7713"
   elements:
     tracking: true     # enquadramento seguindo o pregador
+    dualCam: true      # plano aberto com duas pessoas: em cima quem fala, embaixo o quadro inteiro 16:9
     zoomAuto: true
     zoomCuts: true     # zoom nos cortes de silêncio
     flashCut: true     # flash + whoosh nos cortes (SFX)

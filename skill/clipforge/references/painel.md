@@ -32,6 +32,9 @@ Padrões de um corte novo (preset `ivp-culto`): emenda **J-cut 350 ms**, pausas 
 | Mesclagem (blend mode) | Aba **Hook** ou **Legenda** → Texto: "Mesclar" separado para as linhas e o destaque do hook, as palavras e a ênfase da legenda, e a frase. |
 | Corrigir uma palavra da transcrição | Duplo clique na palavra (ou selecionar e **F2** / botão **Corrigir**), digitar e Enter; Esc cancela. Muda só o texto da legenda daquele corte (o tempo da palavra fica); entra no desfazer. |
 | Efeito do zoom de ênfase | Inspector → Zoom → **Efeito**: Pulso (entra e sai animado), Fixo (sem animação), Entrada (só a entrada animada, com duração e curva), Empurrão (aproximação lenta pelo trecho todo), Impacto (punch rápido com tremor curto). |
+| Duas câmeras no plano aberto | Padrão: quando a câmera aberta mostra duas pessoas, em cima fica quem fala (enquadrado, com espaço para onde olha) e embaixo o quadro 16:9 inteiro. Desligar ou ligar em **Movimento → Efeitos → Duas câmeras no plano aberto** (vale por corte; "Salvar como padrão" leva para o canal). |
+| Tela dividida com imagem da internet | Aba **Imagens**: escrever o que mostrar e **Buscar** (Wikimedia Commons, Openverse e Internet Archive sem chave; Unsplash, Pexels e Google com chave no `.env`: `UNSPLASH_ACCESS_KEY`, `PEXELS_API_KEY`, `GOOGLE_API_KEY` + `GOOGLE_CSE_ID`). Escolher a miniatura, **Em cima / Embaixo / Tela cheia**, duração, e **Colocar no cursor** (entra no ponto atual da prévia). **Do computador** usa uma imagem própria. A lista embaixo troca a posição, vai até a imagem ou tira; crédito no vídeo liga/desliga. Arquivos em `_trabalho/imagens/<corte>/`. |
+| Transições com efeito e som | **Movimento → Transições com som**: Flash, Chicote, Zoom, Glitch ou Preto; onde entram sozinhas (entrada/saída das imagens, trocas de câmera, emendas espaçadas); som (automático combina com o efeito, ou Whoosh, Swish, Estalo, Impacto, Glitch, Obturador, Zip, sem som), volume e ouvir. **Marcar no cursor** (tecla **T**) põe uma transição à mão; perto de uma marcada, T de novo tira. |
 | Editar hook, legenda, cores, posições | Inspector → Hook / Legenda / Texto. **Salvar como padrão do projeto** grava no preset do canal. |
 | Escolher a capa | Inspector → Capa: **Usar este frame** e **Ver capa** (mostra a capa desenhada: frame sem legenda + hook diagramado, com a área 3:4 da grade do perfil em tracejado). |
 | Desfazer / refazer | Ctrl+Z / Ctrl+Y (ou botão Desfazer). |
@@ -42,6 +45,11 @@ Padrões de um corte novo (preset `ivp-culto`): emenda **J-cut 350 ms**, pausas 
 | Liberar espaço | **Limpar arquivos de trabalho** (confirmação; não roda durante render). |
 
 ## Enquadramento 9:16 (automático)
+Motor 4: quem fala vem da **separação de vozes** (diarização local, `models/diarizacao`, baixada pelo `CF setup-models`)
+casada com o movimento da boca; sem o modelo, só a boca. O rosto fica no terço contrário ao lado para onde a pessoa
+olha (direção do rosto, não a posição no quadro). Se o enquadramento falhar (modelo do detector ausente, vídeo
+ilegível), o painel mostra um aviso amarelo embaixo do player com o que fazer (`CF doctor`), em vez de centralizar calado.
+
 Se o automático seguir a pessoa errada no plano aberto, o usuário abre **Avançado: corrigir o enquadramento** (embaixo do player) e usa **Quem aparece**: Esquerda,
 Direita ou Auto, no corte todo ou "daqui em diante".
 

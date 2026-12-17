@@ -69,7 +69,21 @@ def checks() -> list[dict]:
     from .setup_models import PARAKEET_DIR, PARAKEET_FILES, RVM_PATH, YOLO_PATH
     add("Modelo de transcrição (Parakeet)", all((ROOT / PARAKEET_DIR / f).is_file() for f in PARAKEET_FILES), "",
         "clipforge setup-models")
-    add("Modelo de tracking (YOLOv5n)", (ROOT / YOLO_PATH).is_file(), "", "clipforge setup-models")
+    try:  # carrega e roda o detector de verdade: sem ele o enquadramento automático desliga (câmera no centro)
+        import numpy as np
+
+        from .framing import MODEL
+        from .tracking import detect_persons_in_frame
+
+        detect_persons_in_frame(np.zeros((360, 640, 3), dtype=np.uint8), model_path=MODEL)
+        add("Enquadramento automático (detector YOLOv5n)", True, str(MODEL.relative_to(ROOT)))
+    except Exception as err:
+        add("Enquadramento automático (detector YOLOv5n)", False, str(err)[:80],
+            "clipforge setup-models (ou git pull: o modelo vem em vendor/models)")
+    from . import diarize
+
+    add("Separação de vozes (active speaker pela voz)", diarize.available(),
+        "sem ela o active speaker segue só pela boca", "clipforge setup-models (baixa 35 MB)", optional=True)
     add("Modelo de recorte (RVM)", (ROOT / RVM_PATH).is_file(), "só para 'atrás da pessoa'", "clipforge setup-models",
         optional=True)
     fonts = ROOT / "public" / "fonts"

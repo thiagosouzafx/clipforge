@@ -12,7 +12,8 @@ import threading
 from typing import Any
 
 from .jobpaths import delivery, dir_size, work
-from .clip_editor import _invalidate_approval, history_counts, is_dressed, load_meta, zoom_of
+from .clip_editor import _invalidate_approval, history_counts, is_dressed, load_edl, load_meta, zoom_of
+from . import transitions as transitions_mod
 from .joins import joins_of
 from .nle_session import style_from_presentation
 from .gatekeeper import editorial_digest
@@ -36,6 +37,22 @@ HEADLINE_OPTIONS = [
     {"id": "none", "name": "Sem hook", "sample": None},
 ]
 VOICE_LABEL = {"reporter": "Repórter", "narrador": "Narrador", "provocador": "Provocador"}
+
+
+def _images_out(job: Path, clip: dict[str, Any]) -> list[dict[str, Any]]:
+    """Imagens da tela dividida com o tempo no corte editado (para a lista do painel)."""
+    segs = (clip.get("presentation") or {}).get("imageSegments") or []
+    if not segs:
+        return []
+    try:
+        ranges = load_edl(job, clip)["ranges"]
+    except Exception:  # noqa: BLE001 - corte sem edl ainda
+        return []
+    out = []
+    for seg in segs:
+        sp = transitions_mod.span_to_out(ranges, float(seg["sourceStart"]), float(seg["sourceEnd"]))
+        out.append({**seg, "start": sp[0] if sp else None, "end": sp[1] if sp else None})
+    return out
 
 
 def _now() -> str:
@@ -151,6 +168,8 @@ def build_batch(service: Any, renderer: "BatchRenderer | None" = None) -> dict[s
             "zoom": zoom_of(clip),
             "zoom_segments": (clip.get("presentation") or {}).get("zoomSegments") or [],
             "joins": joins_of(clip.get("presentation")),
+            "images": _images_out(job, clip),
+            "transitions": transitions_mod.config_of(clip),
             "style_options": {
                 "captions": [{**o, "image": samples.get(o["sample"] or "")} for o in CAPTION_OPTIONS],
                 "headlines": [{**o, "image": samples.get(o["sample"] or "")} for o in HEADLINE_OPTIONS] if hook_lines else [],

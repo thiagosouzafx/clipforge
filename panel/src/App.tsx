@@ -25,6 +25,7 @@ import { HOOK_DEFAULTS, PHRASE_DEFAULTS } from "../../remotion/shortform/textSty
 import { SettingsTransfer } from "./components/SettingsTransfer";
 import { Transcript, type TranscriptAction } from "./components/Transcript";
 import type { ZoomHandlers } from "./components/ZoomPanel";
+import type { MediaHandlers } from "./components/MediaPanel";
 import { Button } from "./components/ui/button";
 import { Kbd } from "./components/ui/kbd";
 import { cn } from "./lib";
@@ -384,6 +385,20 @@ export function App() {
     },
   };
 
+  const nowSec = () => (player.current?.frame() ?? 0) / 30;
+  const mediaHandlers: MediaHandlers = {
+    now: nowSec,
+    seek: (sec) => player.current?.seek(sec),
+    onAddImage: (body) =>
+      edit("image", body, body.layout === "full" ? "Imagem em tela cheia colocada." : `Tela dividida com imagem ${body.layout === "top" ? "em cima" : "embaixo"}.`),
+    onImageEdit: (image, patch) => edit("image-edit", { image, ...patch }, patch.remove ? "Imagem retirada." : "Imagem atualizada."),
+    onCredit: (on) =>
+      clip && edit("style", { elements: { ...clip.style.elements, imageCredit: on } }, on ? "Crédito da imagem visível." : "Crédito da imagem escondido."),
+    onTransitions: (patch) =>
+      edit("transitions", { transitions: patch }, patch.effect === "off" ? "Transições automáticas desligadas." : "Transições atualizadas."),
+    onMark: (at, remove) => edit("transition-mark", { at, remove: Boolean(remove) }, remove ? "Transição do cursor retirada." : "Transição marcada no cursor."),
+  };
+
   const styleHandlers: StyleHandlers = {
     onStyle: (patch: Partial<ClipStyle>) => edit("style", patch, "Estilo aplicado."),
     onHook: (lines, accentLine) => edit("hook", { lines, accentLine }, "Hook atualizado."),
@@ -445,6 +460,7 @@ export function App() {
         k: () => player.current?.toggle(),
         " ": () => player.current?.toggle(),
         l: () => player.current?.forward(),
+        t: () => clip && !busy && !isOut(clip.status) && clip.status !== "renderizado" && mediaHandlers.onMark(nowSec()),
         arrowleft: () => go(-1),
         arrowright: () => go(1),
       };
@@ -532,6 +548,11 @@ export function App() {
           }
         />
         </div>
+        {typeof props?.framingWarning === "string" && (
+          <p role="alert" className="mx-2 mb-1 rounded-[6px] border border-adjust/50 bg-surface-2 px-2 py-1 text-center text-[12px] text-fg">
+            {props.framingWarning}
+          </p>
+        )}
         <FramingBar
           disabled={busy || finished || isOut(clip.status) || !clip.dressed}
           onPick={(side, fromHere) =>
@@ -584,6 +605,7 @@ export function App() {
         textHandlers={textHandlers}
         visualHandlers={visualHandlers}
         zoomHandlers={zoomHandlers}
+        mediaHandlers={mediaHandlers}
         picking={picking}
       />
 
