@@ -49,3 +49,19 @@ frame; o usuário ajusta no painel (Capa → Usar este frame / Ver capa). Sai co
 ## Copy (textos-para-postagem.txt)
 Dois parágrafos de 25 a 30 palavras (o validador aceita de 23 a 32). O segundo termina com
 `Assista ao episodio completo no Youtube (link na bio)` (conta nas palavras). O validador confere.
+
+## Tema central do vídeo (topo do textos-para-postagem.txt)
+Na mesma chamada do criativo (1º lote, uma vez por job), o redator lê a lista de todos os cortes e devolve 3
+sugestões de tema central com até 4 palavras cada, na língua do vídeo (podcast, culto, entrevista ou outra conversa):
+o resumo da conversa inteira ou do seu assunto mais importante, para o título do vídeo principal ou a apresentação
+da série de cortes. Ficam em `<job>/tema-central.json` e abrem o `textos-para-postagem.txt` (e o `-todos`):
+
+```
+Tema central do vídeo (sugestões para o título do vídeo principal):
+1. Cura nos relacionamentos
+2. Laços que curam
+3. Ninguém se cura sozinho
+```
+
+Fora da regra (mais de 4 palavras, menos de 3 sugestões) vira aviso (`avisos_tema` no `curate creative`), nunca
+erro: o lote segue. O `next` mostra as sugestões (`tema_central`) na aprovação e na entrega.

@@ -59,7 +59,7 @@ São 12 passos. A cor diz quem faz cada um: **você**, a **IA** (o único lugar 
 | 9 | Vestir os cortes | script | Tira pausas, faz J-cut nas emendas, enquadra o rosto em 9:16, monta legenda e zoom. |
 | 10 | Painel | você | Assiste, ajusta, aprova e manda renderizar. |
 | 11 | Render + qualidade | script | Remotion a partir da fonte original, áudio em −14 LUFS, checa sincronia, codec e resolução. |
-| 12 | Entrega | script | `entrega/` com o MP4, a capa PNG e `textos-para-postagem.txt`. |
+| 12 | Entrega | script | `entrega/` com o MP4, a capa PNG e `textos-para-postagem.txt` (abre com 3 sugestões de tema central do vídeo, até 4 palavras, para o título do vídeo principal). |
 
 Entre os passos 5 e 8 o código confere cada resposta da IA (limites dentro do vídeo, trecho que existe, id certo,
 ênfase que aparece na fala). Se algo não bate, o erro volta para o mesmo subagente corrigir. Ninguém edita JSON à mão.

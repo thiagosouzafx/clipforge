@@ -55,10 +55,10 @@ traz de volta com "Restaurar". Aí rode `next`: ele pede só o criativo (hook, �
 | review | revisão B | 1 subagente por lote | Dispare, salve, rode `then` (`curate review --role B`). | `next` muda de step. |
 | review | revisão C | 1 subagente por lote | Igual ao B (`--role C`). | `next` muda de step. |
 | review | criativo | 1 subagente por lote | Dispare, salve, rode `then` (`curate creative`). Se vier `"ok": false`, rode `next` de novo: o novo prompt já traz os erros para o subagente corrigir. | `next` mostra `dress`/`approve`. |
-| approve | aprovação do usuário | usuário | Rode o comando `panel` e mande o link ao usuário. Diga: "ajuste, aprove e renderize cada corte no painel; me avise quando terminar". **Pare e espere.** | O usuário diz que terminou. |
+| approve | aprovação do usuário | usuário | Rode o comando `panel` e mande o link ao usuário (com as 3 sugestões de `tema_central`, se vierem). Diga: "ajuste, aprove e renderize cada corte no painel; me avise quando terminar". **Pare e espere.** | O usuário diz que terminou. |
 | adjust | ajustes do painel | você | O usuário pediu mudança de borda no painel. Siga o `do` (arquivo de ajustes + comando `apply`). Pedido de enquadramento ("pulando pra pessoa errada"): explique **Quem aparece** no painel (ver `references/painel.md`); nunca escreva `scenes`. | `next` sai de `adjust`. |
 | produce | render | usuário | O render é pelo painel (botão Renderizar). Só rode o comando `render` se o usuário pedir no chat, em segundo plano. | `next` mostra `done`. |
-| done | entregue | você | Informe a pasta `entrega` (MP4 + capa PNG + `textos-para-postagem.txt`). Ofereça o `clean`. | — |
+| done | entregue | você | Informe a pasta `entrega` (MP4 + capa PNG + `textos-para-postagem.txt`) e mostre as 3 sugestões de `tema_central` (título do vídeo principal). Ofereça o `clean`. | — |
 
 ## Subagentes
 

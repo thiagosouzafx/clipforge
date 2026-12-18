@@ -2,8 +2,9 @@
 
 ## Pastas de um job
 ```
-<job>/                 estado: source.json, transcript.json, map.md, briefing.json, edit-plan.json, dress.json…
-<job>/entrega/         o que se publica: "03 - Título.mp4", a capa .png e textos-para-postagem.txt
+<job>/                 estado: source.json, transcript.json, map.md, briefing.json, edit-plan.json, dress.json,
+                       tema-central.json (3 sugestões de título do vídeo principal, até 4 palavras cada)…
+<job>/entrega/         o que se publica: "03 - Título.mp4", a capa .png e textos-para-postagem.txt (abre com o tema central)
 <job>/_trabalho/       tudo que pode ser apagado e refeito: proxies, prévias, masters, renders técnicos,
                        curadoria (prompts e respostas dos subagentes), logs, backups, histórico, áudio extraído
 ```

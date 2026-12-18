@@ -103,7 +103,10 @@ def organize_delivery(plan_path, output_dir, clip_ids=None, exclude_ids=None, in
         records.append({'id': clip['id'], 'version': clip['version'], 'filename': filename,
                         'source': str(source), 'method': method,
                         **({'cover': target.with_suffix('.png').name} if cover.is_file() else {})})
-    publication = export_publication(publication_items, output_dir, filenames)
+    from .tema_central import block
+    header = block(plan_path.parent)
+    publication = (export_publication(publication_items, output_dir, filenames, header) if header
+                   else export_publication(publication_items, output_dir, filenames))
     all_publication = None
     if include_all_texts:
         all_clips = [clip for clip in plan['clips']
@@ -115,7 +118,7 @@ def organize_delivery(plan_path, output_dir, clip_ids=None, exclude_ids=None, in
             [publication_item(clip, filename) for clip, filename in zip(all_clips, all_filenames)],
             all_filenames,
         )
-        all_publication = write_publication(output_dir / 'textos-para-postagem-todos.txt', blocks)
+        all_publication = write_publication(output_dir / 'textos-para-postagem-todos.txt', blocks, header)
     # O manifesto é técnico: fica fora da pasta de entrega quando o chamador indica onde (layout _trabalho/).
     manifest = (Path(manifest_dir) if manifest_dir else output_dir) / 'manifesto-entrega.json'
     manifest.parent.mkdir(parents=True, exist_ok=True)

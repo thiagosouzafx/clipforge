@@ -478,6 +478,9 @@ def creative(job: Path, items: list[dict[str, Any]]) -> dict[str, Any]:
     done = []
     image_props: dict[str, list[dict[str, Any]]] = {}
     image_notes: list[str] = []
+    from . import tema_central
+    items, temas_raw = tema_central.split(items)
+    tema_notes = tema_central.save(job, temas_raw) if temas_raw is not None else []
     for it in items:
         clip = next((c for c in plan["clips"] if c["id"] == it.get("id")), None)
         if clip is None:
@@ -555,8 +558,10 @@ def creative(job: Path, items: list[dict[str, Any]]) -> dict[str, Any]:
     passed = _finalize(job, exclude=set(by_clip))
     from .next import validate
     v = validate(job)
+    temas = tema_central.load(job)
     return {"ok": not errors and v["ok"], "updated": done, "passed": passed, "errors": errors,
-            "validate": v["errors"], **({"avisos_imagens": image_notes} if image_notes else {})}
+            "validate": v["errors"], **({"avisos_imagens": image_notes} if image_notes else {}),
+            **({"tema_central": temas} if temas else {}), **({"avisos_tema": tema_notes} if tema_notes else {})}
 
 
 BRIEFING_KEYS = {

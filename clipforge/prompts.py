@@ -165,8 +165,30 @@ def reviewers(job: Path, role: str, clips: list[dict[str, Any]], notes: dict[str
 
 
 def creatives(job: Path, clips: list[dict[str, Any]], errors: dict[str, list[str]]) -> list[dict[str, str]]:
-    return [creative(job, part, {c["id"]: errors[c["id"]] for c in part if c["id"] in errors}, suffix)
-            for suffix, part in batches(clips, CREATIVE_BATCH)]
+    from . import tema_central
+
+    tema = tema_central.needed(job)  # só o 1º lote escreve o tema central, e só enquanto o job não tem
+    return [creative(job, part, {c["id"]: errors[c["id"]] for c in part if c["id"] in errors}, suffix,
+                     tema=tema and i == 0)
+            for i, (suffix, part) in enumerate(batches(clips, CREATIVE_BATCH))]
+
+
+TEMA_RULES = """
+## Tema central do vídeo inteiro (uma vez, além dos cortes)
+Leia a lista abaixo: são todos os momentos escolhidos do vídeo (podcast, culto, entrevista, aula, conversa...).
+Escreva 3 sugestões de tema central, cada uma com no MÁXIMO 4 palavras, na língua do vídeo, que resumam a conversa
+inteira ou o seu assunto mais importante. Servem de título do vídeo principal ou de apresentação da série de cortes.
+Concretas e diferentes entre si (não três variações da mesma frase); sem aspas, sem ponto final, sem emoji.
+Responda num item a mais da lista: {"id": "_video", "temas_video": ["...", "...", "..."]}.
+${TODOS}
+"""
+
+
+def _all_clip_rows(job: Path) -> str:
+    plan = json.loads((job / "edit-plan.json").read_text(encoding="utf-8-sig"))
+    rows = [f"- {c.get('title', '')} · {c.get('central_idea', '')}" for c in plan.get("clips", [])
+            if c.get("status") != "withdrawn" and c.get("curation_status") != "rejected"]
+    return "\n".join(rows)
 
 
 def reviewer(job: Path, role: str, clips: list[dict[str, Any]], notes: dict[str, str],
@@ -190,7 +212,7 @@ def reviewer(job: Path, role: str, clips: list[dict[str, Any]], notes: dict[str,
 
 
 def creative(job: Path, clips: list[dict[str, Any]], errors: dict[str, list[str]],
-             suffix: str = "") -> dict[str, str]:
+             suffix: str = "", tema: bool = False) -> dict[str, str]:
     b = briefing(job)
     edicao = b.get("edicao", "natural")
     need_style = []
@@ -215,6 +237,10 @@ def creative(job: Path, clips: list[dict[str, Any]], errors: dict[str, list[str]
     imagens = b.get("imagens") == "auto"
     d = curadoria_dir(job)
     p = render(job, "criativo.md", f"prompt-criativo{suffix}.md", CORTES="\n".join(rows), ERROS=err,
+               TEMA_TITULO=" e, uma vez, o tema central do vídeo inteiro" if tema else "",
+               TEMA_REGRAS=Template(TEMA_RULES).safe_substitute(TODOS=_all_clip_rows(job)) if tema else "",
+               TEMA_EXEMPLO=(',\n  {"id": "_video", "temas_video": ["Cura nos relacionamentos", '
+                             '"Laços que curam", "Ninguém se cura sozinho"]}') if tema else "",
                IMAGENS_TITULO=" e os momentos de imagem" if imagens else "",
                IMAGENS_REGRAS=IMAGE_RULES if imagens else "",
                IMAGENS_EXEMPLO=(',\n   "images": [{"frase": "quando cheguei em Jerusalém", '

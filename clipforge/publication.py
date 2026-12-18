@@ -56,11 +56,12 @@ def publication_blocks(items, filenames):
     return blocks
 
 
-def write_publication(target, blocks):
+def write_publication(target, blocks, header=None):
+    """header: bloco que abre o arquivo (o tema central do vídeo), antes dos textos de cada corte."""
     with NamedTemporaryFile(mode="w", encoding="utf-8", dir=target.parent, delete=False) as output:
         temporary = Path(output.name)
         try:
-            output.write("\n\n---\n\n".join(blocks) + "\n")
+            output.write("\n\n---\n\n".join(([header] if header else []) + list(blocks)) + "\n")
             output.close()
             temporary.replace(target)
         finally:
@@ -69,12 +70,12 @@ def write_publication(target, blocks):
     return target
 
 
-def export_publication(items, render_dir: Path, filenames: list[str]) -> Path:
+def export_publication(items, render_dir: Path, filenames: list[str], header=None) -> Path:
     blocks = publication_blocks(items, filenames)
     for filename in filenames:
         if not (render_dir / filename).is_file():
             raise ValueError(f"MP4 ausente: {filename}")
-    return write_publication(render_dir / "textos-para-postagem.txt", blocks)
+    return write_publication(render_dir / "textos-para-postagem.txt", blocks, header)
 
 
 def plan_publication(clips, draft=False):
@@ -113,7 +114,8 @@ def main():
             directory = args.render_dir or (work(args.plan.parent, "render") if args.draft else delivery(args.plan.parent))
             directory.mkdir(parents=True, exist_ok=True)
             filename = "textos-para-postagem-previa.txt" if args.draft else "textos-para-postagem.txt"
-            print(write_publication(directory / filename, blocks))
+            from .tema_central import block
+            print(write_publication(directory / filename, blocks, block(args.plan.parent)))
         else:
             if not args.input or not args.render_dir or not args.clip:
                 parser.error("Use --plan ou informe o JSON, --render-dir e --clip.")

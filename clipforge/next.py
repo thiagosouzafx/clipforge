@@ -352,12 +352,18 @@ def instructions(state: dict, job: Path) -> dict:
             "next": again,
         }
     if phase == "approve":
+        from clipforge import tema_central
+
+        temas = tema_central.load(job)
         return {
             "step": "aprovação do usuário",
             "do": "O painel já está aberto: mande ao usuário o link de 'painel.url' (se 'painel' não veio ou deu erro, rode "
-                  "'panel'). Ele ajusta, aprova e renderiza cada corte no painel. Espere ele voltar e então rode 'next'. "
+                  "'panel'). " + ("Junto, mostre as 3 sugestões de 'tema_central' para o título do vídeo principal. "
+                                  if temas else "")
+                  + "Ele ajusta, aprova e renderiza cada corte no painel. Espere ele voltar e então rode 'next'. "
                   "Não aprove nada por ele.",
             "panel": f"{cf} panel --job-dir {j}",
+            **({"tema_central": temas} if temas else {}),
             "next": again, **more,
         }
     if phase == "produce":
@@ -371,11 +377,17 @@ def instructions(state: dict, job: Path) -> dict:
             "next": again,
         }
     if phase == "done":
+        from clipforge import tema_central
+
+        temas = tema_central.load(job)
         return {
             "step": "entregue",
             "do": "Lote pronto. Diga ao usuário a pasta 'entrega' (vídeos, capas e textos-para-postagem.txt). "
-                  "Ofereça 'clean' para apagar os arquivos de trabalho (só com o OK dele).",
+                  + ("Mostre também as 3 sugestões de 'tema_central' (título do vídeo principal; estão no topo do "
+                     "textos-para-postagem.txt). " if temas else "")
+                  + "Ofereça 'clean' para apagar os arquivos de trabalho (só com o OK dele).",
             "entrega": delivery(job).as_posix(),
+            **({"tema_central": temas} if temas else {}),
             "clean": f"{cf} clean --job-dir {j}",
         }
     return {}
