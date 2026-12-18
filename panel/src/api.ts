@@ -400,14 +400,48 @@ export interface Batch {
   render: RenderStatus | null;
 }
 
+export interface SettingsPart {
+  id: string;
+  section: string;
+  label: string;
+}
+
+export interface SettingsCatalog {
+  sections: { id: string; label: string; hint: string; items: SettingsPart[] }[];
+}
+
+export interface SettingsExport {
+  code: string;
+  chars: number;
+  catalog: SettingsCatalog;
+  /** Quantos cortes têm cada item (visual/fontes: 1 = existe). */
+  available: Record<string, number>;
+  clip_list: { id: string; title: string; rendered: boolean }[];
+  summary: {
+    job: string;
+    preset: string;
+    visual: boolean;
+    clips: number;
+    parts: string[];
+    fonts: string[];
+    images: number;
+    images_skipped: string[];
+    images_mb: number;
+  };
+}
+
 export interface SettingsInspect {
   job: string;
   exported_at: string | null;
   same_source: boolean;
+  version: number;
   preset: string | null;
   visual: boolean;
+  catalog: SettingsCatalog;
+  available: Record<string, number>;
+  images: number;
   clips_in_code: number;
-  clips: { from: string; id: string; title: string; state: "muda" | "igual" | "renderizado" | "nao_preparado" }[];
+  clips: { from: string; id: string; title: string; state: "muda" | "igual" | "renderizado" | "nao_preparado"; parts: string[] }[];
   change: number;
   rendered: number;
   fonts: string[];
@@ -448,14 +482,18 @@ export const api = {
   googleFonts: (q: string) => call<{ families: GoogleFamily[] }>(`/api/fonts/google?q=${encodeURIComponent(q)}`),
   googleFontGet: (family: string, weight: number, italic = false) =>
     call<{ path: string; fonts: FontInfo[] }>("/api/fonts/google", { family, weight, italic }),
-  settingsExport: () =>
-    call<{ code: string; chars: number; summary: { job: string; preset: string; visual: boolean; clips: number; fonts: string[] } }>(
-      "/api/settings-export",
-      {},
-    ),
-  settingsInspect: (code: string) => call<SettingsInspect>("/api/settings-inspect", { code }),
-  settingsImport: (code: string, opts: { visual: boolean; clips: boolean; visual_all: boolean }) =>
-    call<{ ok: boolean; fonts: string[]; preset: string | null; clips: string[]; visual_all: string[]; skipped_rendered: number }>(
+  settingsExport: (parts?: string[], clips?: string[]) => call<SettingsExport>("/api/settings-export", { parts, clips }),
+  settingsInspect: (code: string, parts?: string[]) => call<SettingsInspect>("/api/settings-inspect", { code, parts }),
+  settingsImport: (code: string, opts: { visual_all: boolean; parts: string[]; only: string[] }) =>
+    call<{
+      ok: boolean;
+      fonts: string[];
+      images: string[];
+      preset: string | null;
+      clips: string[];
+      visual_all: string[];
+      skipped_rendered: number;
+    }>(
       "/api/settings-import",
       { code, ...opts },
     ),

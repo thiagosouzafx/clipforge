@@ -83,7 +83,7 @@ def load_preset(job: Path, name: str | None = None) -> dict[str, Any]:
         data["text"] = panel["text"]
     if "label" in panel:
         data["hook"] = {**(data.get("hook") or {}), "label": panel["label"]}
-    for k in ("zoom", "joins"):
+    for k in ("zoom", "joins", "transitions"):
         if panel.get(k):
             data[k] = {**(data.get(k) or {}), **panel[k]}
     data["name"] = name
@@ -903,6 +903,9 @@ def dress_clip(job: Path, cid: str, preset: dict[str, Any], *, workspace: Path) 
     for k in ("zoom", "joins"):
         if not pres.get(k) and isinstance(preset.get(k), dict):
             pres[k] = dict(preset[k])
+    # Transições: só se o usuário salvou uma regra como padrão do projeto; sem isso o corte nasce seco ("Sem").
+    if not pres.get("transitions") and isinstance(preset.get("transitions"), dict) and preset["transitions"]:
+        pres["transitions"] = {**transition_rule(preset["transitions"]), "marks": []}
     if not pres.get("textStyle") and isinstance(preset.get("text"), dict):
         pres["textStyle"] = _merge_text_style({}, preset["text"])
     entry = ensure_proxy(job, plan, clip, workspace)
@@ -1299,7 +1302,19 @@ def _visual_of(clip: dict[str, Any]) -> dict[str, Any]:
             ts.pop("cover")
     return {"style": style_from_presentation(clip), "textStyle": ts,
             "label": (pres.get("openingHook") or {}).get("label"),
-            "joins": pres.get("joins") or {}, "zoom": zoom_of(clip)}
+            "joins": pres.get("joins") or {}, "zoom": zoom_of(clip),
+            "transitions": transition_rule(pres.get("transitions"))}
+
+
+TRANSITION_RULE_KEYS = ("effect", "sound", "volume", "at")
+
+
+def transition_rule(cfg: Any) -> dict[str, Any]:
+    """A regra geral das transições (efeito, som, volume, onde entram), sem as escolhidas por emenda: é o que vai para
+    o padrão do projeto e para "Usar em todos os cortes". Sem nada definido = {} (corte seco, o padrão)."""
+    if not isinstance(cfg, dict):
+        return {}
+    return {k: json.loads(json.dumps(cfg[k])) for k in TRANSITION_RULE_KEYS if k in cfg}
 
 
 def visual_scope(job: Path, cid: str) -> dict[str, Any]:
@@ -1342,6 +1357,11 @@ def apply_visual(job: Path, src: dict[str, Any], targets: list[str]) -> list[str
                                 "zoom": dict(src["zoom"])}
         if src["joins"]:
             pres["joins"] = dict(src["joins"])
+        if src.get("transitions"):
+            # A regra vem do visual; as transições escolhidas por emenda neste corte ficam.
+            cur_t = dict(pres_c.get("transitions") or {})
+            pres["transitions"] = {**{k: v for k, v in cur_t.items() if k not in TRANSITION_RULE_KEYS},
+                                   **json.loads(json.dumps(src["transitions"]))}
         hook = dict(pres_c.get("openingHook") or {})
         if hook:
             if src["label"]:
@@ -1366,6 +1386,8 @@ def save_project_default(job: Path, cid: str) -> Path:
     panel = {"style": style, "text": v["textStyle"], "label": v["label"] or "", "zoom": v["zoom"]}
     if v["joins"]:
         panel["joins"] = v["joins"]
+    if v.get("transitions"):
+        panel["transitions"] = v["transitions"]
     block = yaml.safe_dump({"panel": panel},
                            allow_unicode=True, sort_keys=False, default_flow_style=False)
     path.write_text(raw + TEXT_MARKER + "\n" + block, encoding="utf-8")

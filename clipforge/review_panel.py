@@ -1294,16 +1294,17 @@ class ReviewPanelHandler(BaseHTTPRequestHandler):
                 from . import settings_transfer as st
                 job = self.service.job_dir
                 if path == "/api/settings-export":
-                    self._send_json(200, st.export_settings(job))
+                    self._send_json(200, st.export_settings(job, payload.get("parts"), payload.get("clips")))
                 elif path == "/api/settings-inspect":
-                    self._send_json(200, st.inspect_settings(job, str(payload.get("code") or "")))
+                    self._send_json(200, st.inspect_settings(job, str(payload.get("code") or ""), payload.get("parts")))
                 else:
                     if self.renderer.status().get("running"):
                         self._send_json(409, {"error": "Há um render rodando. Espere terminar para importar."})
                         return
                     self._send_json(200, st.import_settings(
                         job, str(payload.get("code") or ""), visual=bool(payload.get("visual", True)),
-                        clips=bool(payload.get("clips", True)), visual_all=bool(payload.get("visual_all"))))
+                        clips=bool(payload.get("clips", True)), visual_all=bool(payload.get("visual_all")),
+                        parts=payload.get("parts"), only=payload.get("only")))
                 return
             if path == "/api/clean":
                 if self.renderer.status().get("running"):
