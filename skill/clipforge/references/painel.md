@@ -18,6 +18,7 @@ Padrões de um corte novo (preset `ivp-culto`): emenda **J-cut 350 ms**, pausas 
 | Mudar início/fim | Arrastar a borda na timeline (encaixa na palavra). |
 | Tirar pausas/silêncios | Filtro "Pausa mínima removida" e "Trecho mínimo entre cortes"; as alças de cada pausa ajustam (Shift: sem encaixe). |
 | Remover um trecho do meio | Selecionar o trecho e Del (ou Alt+clique). |
+| Dividir um bloco (slice) sem cortar nada | Levar o cursor ao ponto e tecla **S** (ou botão **Dividir** na barra da timeline). O bloco vira dois, colados: nada sai do corte, mas cada lado aceita ênfase/zoom (Z), enquadramento e transição próprios, e a divisão conta como emenda (zoom intercalado, transições nas emendas). Linha tracejada na timeline; o ✕ embaixo dela junta os blocos de novo. Precisa de 0,2 s de cada lado. Fica em `presentation.splits` (tempo de fonte), vale depois de recalcular pausas ou restaurar trechos; ajuste técnico (não tira a aprovação), entra no desfazer. No render o áudio segue contínuo (os blocos colados viram uma fatia só do master). |
 | J-cut / L-cut nas emendas | Controle "Duração do J/L-cut" (som entra antes ou sai depois da imagem). |
 | Ênfase na legenda em várias palavras | Na transcrição: Shift+clique seleciona um trecho, Ctrl+clique soma palavras soltas; tecla **E** (ou botão Ênfase) aplica em todas. |
 | Ênfase com zoom (punch-in) | Selecionar palavras na transcrição (ou o trecho na timeline) e tecla **Z**; cada bloco selecionado vira um zoom. Clique no vídeo define a âncora. |

@@ -278,6 +278,68 @@ def add_span(ranges: list[dict[str, Any]], a: float, b: float, beat: str) -> lis
     return [{"source": "main", "start": round(s, 3), "end": round(e, 3), "beat": beat} for s, e in merged]
 
 
+SPLIT_MIN = 0.2  # cada lado de uma divisão manual fica com pelo menos isto (s)
+
+
+def split_at(ranges: list[dict[str, Any]], t: float) -> list[dict[str, Any]]:
+    """Divide o bloco que contém t (tempo de fonte) em dois blocos colados: nada sai do corte."""
+    out: list[dict[str, Any]] = []
+    for r in ranges:
+        s, e = float(r["start"]), float(r["end"])
+        if s + SPLIT_MIN - 1e-6 <= t <= e - SPLIT_MIN + 1e-6:
+            out += [{**r, "start": s, "end": t}, {**r, "start": t, "end": e}]
+        else:
+            out.append(r)
+    return out
+
+
+def merge_at(ranges: list[dict[str, Any]], t: float) -> list[dict[str, Any]]:
+    """Desfaz a divisão em t: junta os dois blocos colados que se encontram ali."""
+    out: list[dict[str, Any]] = []
+    for r in ranges:
+        if out and abs(float(out[-1]["end"]) - t) < 0.02 and abs(float(r["start"]) - float(out[-1]["end"])) < 2e-3:
+            out[-1] = {**out[-1], "end": r["end"]}
+        else:
+            out.append(dict(r))
+    return out
+
+
+def _cover(ranges: list[dict[str, Any]]) -> list[tuple[float, float]]:
+    """O que o corte mostra (blocos colados viram um): duas listas iguais = mesmo conteúdo, só divisões mudaram."""
+    out: list[list[float]] = []
+    for r in sorted(ranges, key=lambda r: float(r["start"])):
+        s, e = float(r["start"]), float(r["end"])
+        if out and abs(s - out[-1][1]) < 2e-3:
+            out[-1][1] = e
+        else:
+            out.append([s, e])
+    return [(round(s, 3), round(e, 3)) for s, e in out]
+
+
+def set_split(job: Path, cid: str, at: float, remove: bool = False) -> dict[str, Any]:
+    """Divisão manual de bloco na timeline (tecla S no painel), em tempo de fonte.
+
+    Cria dois blocos colados sem tirar nada: cada um aceita ênfase/zoom, enquadramento e transição próprios, e a
+    divisão conta como emenda. Tirar (remove) junta os blocos de novo. Fica em presentation.splits e sobrevive a
+    recalcular pausas, mexer nas bordas e restaurar trechos. Ajuste técnico: não tira a aprovação."""
+    clip = _clip(read_json(_plan_path(job)), cid)
+    ranges = load_edl(job, clip)["ranges"]
+    splits = [float(x) for x in (clip.get("presentation") or {}).get("splits") or []]
+    t = _frame(float(at))
+    if remove:
+        splits = [x for x in splits if abs(x - t) > 0.02]
+        merged = merge_at(ranges, t)
+        if len(merged) == len(ranges) and len(splits) == len((clip.get("presentation") or {}).get("splits") or []):
+            raise ValueError("Não há divisão neste ponto.")
+        ranges = merged
+    else:
+        if not any(float(r["start"]) + SPLIT_MIN <= t <= float(r["end"]) - SPLIT_MIN for r in ranges):
+            raise ValueError("Divida dentro de um bloco, a pelo menos 0,2 s das pontas.")
+        splits = sorted({round(x, 6) for x in splits + [t]})
+        ranges = split_at(ranges, t)
+    return save_clip(job, cid, ranges=ranges, presentation={"splits": splits or None})
+
+
 def timeline(ranges: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """jcut_timeline sem J-cut (vídeo e áudio juntos), usado na prévia e nos zoomCuts."""
     out, cursor = [], 0.0
@@ -319,7 +381,7 @@ def _frame(t: float) -> float:
 # trechos) derruba a aprovação, como antes.
 TECHNICAL_KEYS = frozenset({"textStyle", "zoom", "shortformStyle", "framingLocks", "coverFrame", "captionPreset",
                             "joins", "scenes", "staticCameraX", "transitions", "imageSegments",
-                            "soundtrack"})
+                            "soundtrack", "splits"})
 
 
 def technical_only(ranges: Any, presentation: dict[str, Any] | None, fields: dict[str, Any] | None) -> bool:
@@ -416,15 +478,28 @@ def save_clip(
             pres = {k: v for k, v in pres.items() if v is not None}  # None apaga a chave
         edl = load_edl(job, clip)
         edl_before = edl
+        same_cover = False
         if ranges is not None:
             if not ranges:
                 raise ValueError("O corte precisa manter ao menos um trecho.")
+            # Divisões manuais (presentation.splits) valem sobre qualquer recálculo dos trechos.
+            for t in pres.get("splits") or []:
+                ranges = split_at(ranges, _frame(float(t)))
             # Alinha ao frame de 30 fps: a produção monta o master por fatias e exige 30/1 exato.
             ranges = sorted(
                 ({**r, "start": _frame(r["start"]), "end": _frame(r["end"])} for r in ranges),
                 key=lambda r: r["start"],
             )
             ranges = [r for r in ranges if r["end"] - r["start"] >= 2 / FPS]
+            if pres.get("splits"):
+                # Divisão que caiu num trecho removido ou na ponta some (volta se o trecho voltar só pelo desfazer).
+                cuts = {round(float(r["end"]), 3) for a, r in zip(ranges[1:], ranges) if abs(a["start"] - r["end"]) < 1e-6}
+                kept_splits = [t for t in pres["splits"] if round(_frame(float(t)), 3) in cuts]
+                if kept_splits:
+                    pres["splits"] = kept_splits
+                else:
+                    pres.pop("splits", None)
+            same_cover = _cover(ranges) == _cover(edl.get("ranges") or [])
             edl = {
                 "fps": int(edl.get("fps") or FPS),
                 "sources": {"main": str(source_path(job, plan))},
@@ -461,7 +536,8 @@ def save_clip(
         clip["presentation"] = pres
         if fields:
             clip.update(fields)
-        kept = user_edit and technical_only(ranges, presentation, fields) and _keep_approval(plan, clip)
+        # Só divisões mudaram (mesmo conteúdo): conta como ajuste técnico, como zoom ou transição.
+        kept = user_edit and technical_only(None if same_cover else ranges, presentation, fields) and _keep_approval(plan, clip)
         was_approved = _invalidate_approval(clip) if user_edit and not kept else False
         if ranges is not None:
             _refresh_editorial_approval(plan, clip, "Bordas ajustadas pelo usuário no painel.")

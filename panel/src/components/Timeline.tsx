@@ -97,6 +97,11 @@ export function Timeline({ words, wave, busy, getFrame, onSeek, onAction, hover,
   const pps = basePps * zoomC;
   const width = Math.max(viewW - 2, domain * pps);
   const silences = words.gaps.filter((g) => g.kind === "silence");
+  // Divisões manuais: dois blocos colados (um termina onde o outro começa), em tempo de fonte.
+  const splitPoints = useMemo(
+    () => ranges.slice(1).flatMap((r, i) => (Math.abs(r.start - ranges[i].end) < 0.002 ? [ranges[i].end] : [])),
+    [ranges],
+  );
   const manual = words.gaps.filter((g) => g.kind === "manual");
   const removed = words.gaps.reduce((a, g) => a + g.dur, 0);
 
@@ -286,6 +291,32 @@ export function Timeline({ words, wave, busy, getFrame, onSeek, onAction, hover,
   const toSlider = (z: number) => (maxZoom <= 1 ? 0 : Math.round((Math.log(z) / Math.log(maxZoom)) * 100));
   const fromSlider = (v: number) => Math.exp((v / 100) * Math.log(maxZoom));
 
+  // S: divide o bloco no cursor (sem tirar nada). Funciona em qualquer modo, com ou sem bloco selecionado.
+  const SPLIT_MIN = 0.2;
+  const cursorSrc = () => outToSrc(ranges, getFrame() / FPS);
+  const canSplitAt = (t: number) => ranges.some((r) => t >= r.start + SPLIT_MIN && t <= r.end - SPLIT_MIN);
+  const [splitHint, setSplitHint] = useState<string | null>(null);
+  const doSplit = useCallback(() => {
+    if (busy) return;
+    const t = cursorSrc();
+    if (!canSplitAt(t)) {
+      setSplitHint("Leve o cursor para dentro de um bloco (a 0,2 s das pontas) e aperte S.");
+      window.setTimeout(() => setSplitHint(null), 2600);
+      return;
+    }
+    onAction({ kind: "split", at: Math.round(t * 1000) / 1000 });
+  }, [busy, ranges, getFrame, onAction]);
+  useEffect(() => {
+    const onKey = (ev: KeyboardEvent) => {
+      if ((ev.target as HTMLElement).closest("textarea, input:not([type=range]):not([type=checkbox]), select, [contenteditable=true]")) return;
+      if (ev.ctrlKey || ev.metaKey || ev.altKey || ev.key.toLowerCase() !== "s") return;
+      ev.preventDefault();
+      doSplit();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [doSplit]);
+
   // Del remove o trecho mantido selecionado.
   useEffect(() => {
     if (selected === null) return;
@@ -473,6 +504,20 @@ export function Timeline({ words, wave, busy, getFrame, onSeek, onAction, hover,
             </button>
           </div>
         )}
+        <button
+          disabled={busy}
+          onClick={doSplit}
+          className="h-6 shrink-0 rounded-[6px] border border-border px-2 text-muted hover:text-fg disabled:opacity-50"
+          title="Dividir o bloco no cursor (S): cria outro bloco, sem cortar nada, para dar ênfase, enquadramento ou transição só a ele"
+        >
+          Dividir <span className="text-[10px]">S</span>
+        </button>
+        {splitPoints.length > 0 && (
+          <span className="shrink-0 text-muted" title="Divisões manuais: clique no ✕ em cima da linha para juntar os blocos">
+            {splitPoints.length} divis{splitPoints.length === 1 ? "ão" : "ões"}
+          </span>
+        )}
+        {splitHint && <span className="shrink-0 text-accent">{splitHint}</span>}
         <div className="ml-auto flex shrink-0 items-center gap-2 whitespace-nowrap">
           <label className="flex items-center gap-1.5 text-muted" title="J-cut: a fala do próximo trecho começa antes da imagem trocar. L-cut: a imagem troca antes e a fala anterior termina sobre ela.">
             Emenda
@@ -743,6 +788,27 @@ export function Timeline({ words, wave, busy, getFrame, onSeek, onAction, hover,
             </>
           )}
 
+          {/* Divisões manuais: linha tracejada; o ✕ no topo junta os blocos de novo. */}
+          {splitPoints.map((t) => {
+            const px = mode === "fonte" ? x(t) : (srcToOut(ranges, t) ?? outOf(t)) * pps;
+            return (
+              <div key={`s${t}`} className="pointer-events-none absolute inset-y-0 z-[6] w-0" style={{ left: px }}>
+                <div className="absolute inset-y-0 -left-px border-l border-dashed border-fg/80" />
+                <button
+                  disabled={busy}
+                  onClick={(ev) => {
+                    ev.stopPropagation();
+                    onAction({ kind: "split", at: t, remove: true });
+                  }}
+                  className="pointer-events-auto absolute bottom-0 -left-[7px] flex size-[14px] items-center justify-center rounded-[3px] bg-fg text-[9px] leading-none text-bg hover:bg-accent disabled:opacity-50"
+                  title={`Divisão manual em ${fmtTime(t)} · clique para juntar os blocos`}
+                  aria-label="Juntar os blocos"
+                >
+                  ✕
+                </button>
+              </div>
+            );
+          })}
           {zoomSegments.map((z) => {
             const a = mode === "fonte" ? x(z.sourceStart) : (srcToOut(ranges, z.sourceStart) ?? outOf(z.sourceStart)) * pps;
             const b = mode === "fonte" ? x(z.sourceEnd) : (srcToOut(ranges, z.sourceEnd) ?? outOf(z.sourceEnd)) * pps;

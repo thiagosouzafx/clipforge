@@ -463,6 +463,8 @@ export function App() {
       edit("hide", { words: a.words, hidden: a.hidden }, a.hidden ? `${a.words.length} palavra${a.words.length > 1 ? "s ocultas" : " oculta"} na legenda.` : "Palavra de volta na legenda.");
     else if (a.kind === "word") edit("word", { seg: a.seg, wi: a.wi, text: a.text }, `Palavra corrigida: "${a.text}".`);
     else if (a.kind === "zoomseg") edit("zoomseg", a, "Ênfase do trecho atualizada.");
+    else if (a.kind === "split")
+      edit("split", { at: a.at, remove: Boolean(a.remove) }, a.remove ? "Blocos juntados de novo." : "Bloco dividido no cursor.");
     else if (a.kind === "joins")
       edit("joins", a, a.mode === "none" ? "Emendas secas." : `${a.mode === "j" ? "J-cut" : "L-cut"} de ${a.ms} ms nas emendas.`);
     else edit("silences", a, a.enabled ? `Silêncios acima de ${a.min_pause_ms} ms removidos.` : "Silêncios mantidos.");

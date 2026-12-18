@@ -693,6 +693,27 @@ def _is_question_before_boundary(transcript: dict[str, Any] | None, boundary_sou
     return False
 
 
+def merge_contiguous(source_intervals: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Junta intervalos colados (um termina onde o seguinte começa: divisão manual de bloco no painel).
+
+    A divisão só separa blocos para zoom, transição e enquadramento; o áudio e a imagem seguem contínuos. Montar o
+    master com uma fatia só evita uma emenda (e um possível estalo) no meio da fala."""
+    out: list[dict[str, Any]] = []
+    for raw in source_intervals:
+        s = float(raw.get("sourceStart", raw.get("source_start", 0.0)))
+        if out:
+            prev = out[-1]
+            pe = float(prev.get("sourceEnd", prev.get("source_end", 0.0)))
+            if abs(s - pe) < 1e-3:
+                e = float(raw.get("sourceEnd", raw.get("source_end", 0.0)))
+                merged = {k: v for k, v in prev.items() if k != "source_end"}
+                merged["sourceEnd"] = e
+                out[-1] = merged
+                continue
+        out.append(dict(raw))
+    return out
+
+
 def build_timeline_map(
     source_intervals: list[dict[str, Any]],
     *,
@@ -705,6 +726,7 @@ def build_timeline_map(
     """Constrói mapa temporal linear de montagem explícita preservando origem, fades <=30ms e J-cut seguro."""
     if not source_intervals:
         raise ValueError("Informe ao menos um intervalo de origem para montagem.")
+    source_intervals = merge_contiguous(source_intervals)
     clamped_fade_ms = min(MAX_FADE_MS, max(0.0, float(fade_ms)))
     clamped_j_frames = min(5, max(0, int(desired_j_cut_frames)))
 

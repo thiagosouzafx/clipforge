@@ -19,7 +19,9 @@ export type TranscriptAction =
   | { kind: "phrase"; spans: { start: number; end: number }[]; on: boolean }
   | { kind: "joins"; mode: "none" | "j" | "l"; ms: number }
   | { kind: "word"; seg: number; wi: number; text: string }
-  | { kind: "hide"; words: { seg: number; wi: number }[]; hidden: boolean };
+  | { kind: "hide"; words: { seg: number; wi: number }[]; hidden: boolean }
+  /** Divisão manual de bloco (tempo de fonte): S na timeline; remove junta os blocos de novo. */
+  | { kind: "split"; at: number; remove?: boolean };
 
 interface Props {
   words: ClipWords | null;

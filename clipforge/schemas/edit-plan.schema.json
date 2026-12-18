@@ -2269,6 +2269,14 @@
                   }
                 }
               }
+            },
+            "splits": {
+              "type": "array",
+              "maxItems": 200,
+              "items": {
+                "type": "number",
+                "minimum": 0
+              }
             }
           },
           "not": {
