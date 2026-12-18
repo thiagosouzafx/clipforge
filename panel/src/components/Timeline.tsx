@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
-import type { ClipWords, Gap, Joins, Wave, ZoomSegment } from "../api";
+import type { Boundary, BoundaryChoice, ClipWords, Gap, Joins, Wave, ZoomSegment } from "../api";
+import { BoundaryPicker, boundaryTitle, EFFECT_NAME } from "./BoundaryPicker";
 import { fmtTime } from "../api";
 import { ZoomIn, ZoomOut } from "lucide-react";
 import { cn } from "../lib";
@@ -25,6 +26,8 @@ interface Props {
   /** Trilha sonora ligada no corte: a faixa aparece embaixo da waveform do vídeo e desliza (offset). */
   soundtrack?: { name: string; offset: number; duration: number; wave: (Wave & { duration?: number }) | null } | null;
   onSoundtrackOffset?: (offset: number) => void;
+  /** Transição escolhida numa emenda clicada (at = s do corte). */
+  onBoundary?: (at: number, choice: BoundaryChoice) => void;
 }
 
 const FPS = 30;
@@ -55,7 +58,7 @@ function outToSrc(ranges: Span[], t: number): number {
  * Linha do tempo do corte: trechos mantidos com a waveform, silêncios removidos e cortes à mão como lacunas
  * hachuradas, bordas arrastáveis e playhead sincronizado com o player. "Resultado" colapsa as lacunas.
  */
-export function Timeline({ words, wave, busy, getFrame, onSeek, onAction, hover, onHover, zoomSegments, joins, soundtrack, onSoundtrackOffset }: Props) {
+export function Timeline({ words, wave, busy, getFrame, onSeek, onAction, hover, onHover, zoomSegments, joins, soundtrack, onSoundtrackOffset, onBoundary }: Props) {
   const [mode, setMode] = useState<"fonte" | "resultado">("fonte");
   const [zoom, setZoom] = useState(1);
   const [pause, setPause] = useState(words.silences.min_pause_ms);
@@ -103,6 +106,19 @@ export function Timeline({ words, wave, busy, getFrame, onSeek, onAction, hover,
     [ranges],
   );
   const manual = words.gaps.filter((g) => g.kind === "manual");
+  // Emendas clicáveis (transição por ponto, estilo NLE). O seletor segue o ponto aberto pelo tempo do corte.
+  const bounds = words.boundaries ?? [];
+  const [openB, setOpenB] = useState<{ at: number; x: number; y: number } | null>(null);
+  useEffect(() => setOpenB(null), [words.clip_id, mode]);
+  const openBound = openB ? bounds.find((b) => Math.abs(b.at - openB.at) < 0.2) ?? null : null;
+  const boundX = (b: Boundary) => {
+    if (mode === "resultado") return b.at * pps;
+    if (b.kinds.includes("cut")) {
+      const g = words.gaps.find((g) => Math.abs(g.end - b.source) < 0.05);
+      if (g) return x((g.start + g.end) / 2);
+    }
+    return x(b.source);
+  };
   const removed = words.gaps.reduce((a, g) => a + g.dur, 0);
 
   const x = useCallback(
@@ -788,6 +804,47 @@ export function Timeline({ words, wave, busy, getFrame, onSeek, onAction, hover,
             </>
           )}
 
+          {/* Emendas: losango no topo; clique abre a escolha da transição daquele ponto. */}
+          {onBoundary &&
+            bounds.map((b) => {
+              const open = openBound === b;
+              return (
+                <button
+                  key={`b${b.at}`}
+                  data-boundary
+                  disabled={busy}
+                  onClick={(ev) => {
+                    ev.stopPropagation();
+                    if (open) return setOpenB(null);
+                    const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
+                    setOpenB({ at: b.at, x: r.left + r.width / 2, y: r.top });
+                  }}
+                  title={boundaryTitle(b)}
+                  aria-label={`Transição em ${fmtTime(b.at)}`}
+                  className="group absolute top-0 z-[7] flex h-4 w-4 -translate-x-1/2 items-start justify-center pt-[3px] disabled:opacity-50"
+                  style={{ left: boundX(b) }}
+                >
+                  <span
+                    className={cn(
+                      "block size-[9px] rotate-45 rounded-[1px] border transition-transform group-hover:scale-125",
+                      b.state === "mark"
+                        ? "border-accent bg-accent"
+                        : b.state === "auto"
+                          ? "border-fg bg-fg/80"
+                          : b.state === "off"
+                            ? "border-cut bg-bg"
+                            : "border-fg/45 bg-bg",
+                      open && "scale-125 ring-2 ring-accent/60",
+                    )}
+                  />
+                  {b.state === "mark" && b.effect && pps > 30 && (
+                    <span className="pointer-events-none absolute top-[1px] left-[13px] rounded-[3px] bg-bg/80 px-0.5 text-[9px] leading-3 whitespace-nowrap text-accent">
+                      {EFFECT_NAME[b.effect]}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           {/* Divisões manuais: linha tracejada; o ✕ no topo junta os blocos de novo. */}
           {splitPoints.map((t) => {
             const px = mode === "fonte" ? x(t) : (srcToOut(ranges, t) ?? outOf(t)) * pps;
@@ -836,6 +893,17 @@ export function Timeline({ words, wave, busy, getFrame, onSeek, onAction, hover,
           <div ref={playhead} className="pointer-events-none absolute inset-y-0 left-0 z-20 w-px bg-accent" />
         </div>
       </div>
+
+      {openBound && openB && onBoundary && (
+        <BoundaryPicker
+          b={openBound}
+          anchor={{ x: openB.x, y: openB.y }}
+          busy={busy}
+          onChoose={(c) => onBoundary(openBound.at, c)}
+          onClose={() => setOpenB(null)}
+          onSeek={onSeek}
+        />
+      )}
 
       {soundtrack && (
         <div

@@ -1164,7 +1164,7 @@ class ReviewPanelHandler(BaseHTTPRequestHandler):
         labels = {"edges": "bordas", "silences": "pausas", "span": "trecho", "emphasis": "ênfase", "hook": "hook",
                   "cover": "capa", "style": "estilo", "textstyle": "texto", "visual-all": "visual em todos",
                   "joins": "emenda", "zoom": "zoom", "word": "correção de palavra", "zoomseg": "ênfase", "gap": "ajuste de pausa", "phrase": "frase em destaque", "hide": "palavra oculta", "framing": "quem aparece",
-                  "image": "imagem", "image-edit": "imagem", "transitions": "transições", "transition-mark": "transição", "soundtrack": "trilha", "split": "divisão de bloco"}
+                  "image": "imagem", "image-edit": "imagem", "transitions": "transições", "transition-mark": "transição", "soundtrack": "trilha", "split": "divisão de bloco", "transition-boundary": "transição da emenda"}
         snaps = None
         if action in labels:
             targets = [cid]
@@ -1250,6 +1250,8 @@ class ReviewPanelHandler(BaseHTTPRequestHandler):
         elif action == "transition-mark":
             res = ce.mark_transition(job, cid, float(payload.get("at") or 0.0), payload.get("effect"),
                                      bool(payload.get("remove")))
+        elif action == "transition-boundary":
+            res = ce.set_boundary_transition(job, cid, float(payload["at"]), dict(payload.get("choice") or {}))
         elif action == "split":
             res = ce.set_split(job, cid, float(payload["at"]), bool(payload.get("remove")))
         elif action == "visual-default":

@@ -1697,6 +1697,15 @@ def mark_transition(job: Path, cid: str, at: float, effect: str | None = None, r
     return {**save_clip(job, cid, presentation={"transitions": cfg}), "transition": "added"}
 
 
+def set_boundary_transition(job: Path, cid: str, at: float, choice: dict[str, Any]) -> dict[str, Any]:
+    """Transição escolhida numa emenda clicada na timeline (s do corte); só aquele ponto muda. Ver transitions.set_boundary."""
+    from .transitions import config_of, set_boundary
+
+    clip = _clip(read_json(_plan_path(job)), cid)
+    cfg = set_boundary(config_of(clip), _out_ranges(job, clip), float(at), dict(choice or {}))
+    return save_clip(job, cid, presentation={"transitions": cfg})
+
+
 def toggle_zoom_segment(job: Path, cid: str, start: float, end: float, on: bool | None = None,
                         override: dict[str, Any] | None = None) -> dict[str, Any]:
     """Liga/desliga a ênfase (punch-in) num trecho entre cortes; override opcional de âncora/intensidade."""
@@ -2077,7 +2086,17 @@ def clip_words(job: Path, cid: str, context: float = 8.0) -> dict[str, Any]:
                      "min_keep_ms": round(min_keep_setting(meta, load_preset(job)) * 1000),
                      "ignored": int((meta.get("silence_stats") or {}).get("ignored", 0))},
         "edited_at": meta.get("edited_at"),
+        "boundaries": _boundaries(job, cid, clip, ranges),
     }
+
+
+def _boundaries(job: Path, cid: str, clip: dict[str, Any], ranges: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    from .transitions import boundaries_for_job
+
+    try:
+        return boundaries_for_job(job, cid, clip, ranges)
+    except Exception:  # noqa: BLE001 - a timeline abre mesmo se o cálculo das emendas falhar
+        return []
 
 
 def waveform(job: Path, cid: str) -> dict[str, Any]:

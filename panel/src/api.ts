@@ -98,7 +98,7 @@ export interface TransitionsCfg {
   sound: string;
   volume: number;
   at: { images: boolean; cameras: boolean; cuts: boolean };
-  marks: { source: number; effect?: TransitionEffect }[];
+  marks: { source: number; effect?: TransitionEffect; sound?: string; volume?: number }[];
   /** Automáticas tiradas uma a uma (tempo de fonte). */
   skip?: { source: number }[];
 }
@@ -313,7 +313,22 @@ export interface ClipWords {
   total: number;
   silences: { enabled: boolean; min_pause_ms: number; min_keep_ms?: number; ignored?: number };
   edited_at: string | null;
+  /** Pontos de emenda onde dá para escolher a transição (clique na timeline). */
+  boundaries?: Boundary[];
 }
+
+/** Emenda da timeline com o estado da transição dela (at = s do corte; source = s da fonte). */
+export interface Boundary {
+  at: number;
+  source: number;
+  kinds: ("cut" | "split" | "camera" | "image")[];
+  state: "mark" | "auto" | "off" | "none";
+  effect?: TransitionEffect;
+  sound?: string;
+  volume?: number;
+}
+
+export type BoundaryChoice = { effect: "auto" | TransitionEffect; sound?: string; volume?: number };
 
 export interface Wave {
   peaksPerSec: number;

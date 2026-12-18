@@ -8,7 +8,7 @@ presentation.transitions = {
     "sound": "auto" | "none" | <nome em SOUNDS>,
     "volume": 0-100,
     "at": {"images": bool, "cameras": bool, "cuts": bool},              # onde entram sozinhas
-    "marks": [{"source": t, "effect"?: ..., "sound"?: ...}],            # postas à mão no cursor do painel
+    "marks": [{"source": t, "effect"?: ..., "sound"?: ..., "volume"?: 0-100}],  # à mão: no cursor ou na emenda
     "skip": [{"source": t}],                                            # automáticas tiradas uma a uma no painel
 }
 """
@@ -157,19 +157,25 @@ def points(clip: dict[str, Any], ranges: list[dict[str, Any]], *, joins: dict[st
     total = total if total is not None else sum(float(r["end"]) - float(r["start"]) for r in ranges)
     vol = cfg["volume"] / 100.0
 
-    def item(at: float, effect: str, sound: str | None, kind: str) -> dict[str, Any]:
+    def item(at: float, effect: str, sound: str | None, kind: str, volume: float | None = None) -> dict[str, Any]:
         snd = AUTO_SOUND[effect] if sound in (None, "auto") else sound
-        out = {"at": round(at, 3), "effect": effect, "kind": kind, "volume": round(vol, 3)}
+        v = vol if volume is None else max(0.0, min(100.0, float(volume))) / 100.0
+        out = {"at": round(at, 3), "effect": effect, "kind": kind, "volume": round(v, 3)}
         if snd and snd != "none" and snd in SOUNDS:
             out.update(sound=snd, src=f"sfx/transicoes/{snd}.mp3", attack=SOUNDS[snd]["attack"])
         return out
 
     cand: list[dict[str, Any]] = []
+    vcuts = _video_cuts(ranges, joins)
     for m in cfg["marks"]:
         o = src_to_out(ranges, float(m.get("source", -1)))
         if o is not None:
+            # Na emenda com J/L-cut a imagem troca um pouco depois/antes do som: a transição vai na troca de imagem.
+            near = [c for c in vcuts if abs(c - o) < NEAR]
+            if near:
+                o = min(near, key=lambda c: abs(c - o))
             eff = m.get("effect") if m.get("effect") in EFFECTS else (cfg["effect"] if cfg["effect"] in EFFECTS else "flash")
-            cand.append(item(o, eff, m.get("sound") or cfg["sound"], "mark"))
+            cand.append(item(o, eff, m.get("sound") or cfg["sound"], "mark", m.get("volume")))
     eff = cfg["effect"]
     if eff in EFFECTS:
         if cfg["at"].get("images"):
@@ -180,7 +186,7 @@ def points(clip: dict[str, Any], ranges: list[dict[str, Any]], *, joins: dict[st
         if cfg["at"].get("cameras") and cams:
             cand += [item(t, eff, cfg["sound"], "cameras") for t in _camera_cuts(cams, ranges, joins)]
         if cfg["at"].get("cuts"):
-            cand += [item(t, eff, cfg["sound"], "cuts") for t in _video_cuts(ranges, joins)]
+            cand += [item(t, eff, cfg["sound"], "cuts") for t in vcuts]
     skipped = [o for o in (src_to_out(ranges, float(s.get("source", -1))) for s in cfg["skip"]) if o is not None]
     cand = [c for c in cand if c["kind"] == "mark" or all(abs(c["at"] - o) >= NEAR for o in skipped)]
     # Prioridade: marcadas > imagens > câmeras > emendas; nada a menos do espaço mínimo de outra já aceita.
@@ -194,9 +200,127 @@ def points(clip: dict[str, Any], ranges: list[dict[str, Any]], *, joins: dict[st
     return sorted(kept, key=lambda c: c["at"])
 
 
+BOUNDARY_NEAR = 0.15  # s: pontos de emenda mais perto que isto viram um só (e a escolha vale para os dois)
+
+
+def boundaries(clip: dict[str, Any], ranges: list[dict[str, Any]], *, joins: dict[str, Any] | None = None,
+               cams: list[float] | None = None) -> list[dict[str, Any]]:
+    """Onde dá para clicar e escolher a transição na timeline, com o estado atual de cada ponto.
+
+    Pontos: emendas (palavra/pausa tirada = "cut", divisão manual = "split"), trocas de câmera e entrada/saída de
+    imagem. Estado: "mark" (escolhida à mão: effect/sound/volume), "off" (tirada à mão), "auto" (entra sozinha pela
+    config do corte) ou "none". Tudo em tempo de fonte (source) e do corte (at)."""
+    cfg = config_of(clip)
+    total = sum(float(r["end"]) - float(r["start"]) for r in ranges)
+    raw: list[tuple[float, float, str]] = []
+    cur = 0.0
+    for r0, r1 in zip(ranges, ranges[1:]):
+        cur += float(r0["end"]) - float(r0["start"])
+        raw.append((cur, float(r1["start"]), "split" if abs(float(r1["start"]) - float(r0["end"])) < 2e-3 else "cut"))
+    for o in _camera_cuts(cams or [], ranges, joins):
+        raw.append((o, out_to_src(ranges, o), "camera"))
+    for w in image_windows(clip, ranges):
+        raw.append((w["start"], out_to_src(ranges, w["start"]), "image"))
+        if w["end"] < total - 0.3:
+            raw.append((w["end"], out_to_src(ranges, w["end"]), "image"))
+    merged: list[dict[str, Any]] = []
+    for o, src, kind in sorted(raw):
+        if not (0.05 < o < total - 0.05):
+            continue
+        if merged and o - merged[-1]["at"] < BOUNDARY_NEAR:
+            if kind not in merged[-1]["kinds"]:
+                merged[-1]["kinds"].append(kind)
+            continue
+        merged.append({"at": round(o, 3), "source": round(src, 3), "kinds": [kind]})
+    pts = points(clip, ranges, joins=joins, cams=cams, total=total)
+    for b in merged:
+        mark = _mark_at(cfg, ranges, b["at"])
+        if mark is not None:
+            b.update(state="mark", effect=mark.get("effect") if mark.get("effect") in EFFECTS else "flash",
+                     sound=mark.get("sound") or "auto",
+                     volume=int(mark["volume"]) if mark.get("volume") is not None else cfg["volume"])
+            continue
+        if any(o is not None and abs(o - b["at"]) < NEAR
+               for o in (src_to_out(ranges, float(sk.get("source", -1))) for sk in cfg["skip"])):
+            b["state"] = "off"
+            continue
+        auto = [p for p in pts if p["kind"] != "mark" and abs(p["at"] - b["at"]) < NEAR]
+        b.update(state="auto", effect=auto[0]["effect"]) if auto else b.update(state="none")
+    return merged
+
+
+def _mark_at(cfg: dict[str, Any], ranges: list[dict[str, Any]], at: float) -> dict[str, Any] | None:
+    best = None
+    for m in cfg["marks"]:
+        o = src_to_out(ranges, float(m.get("source", -1)))
+        if o is not None and abs(o - at) < BOUNDARY_NEAR and (best is None or abs(o - at) < best[0]):
+            best = (abs(o - at), m)
+    return best[1] if best else None
+
+
+def _boundary_src(ranges: list[dict[str, Any]], at: float) -> float:
+    """Tempo de fonte de um ponto do corte; numa emenda, o início do bloco seguinte (sobrevive a mexer no fim do anterior)."""
+    cur = 0.0
+    for k, r in enumerate(ranges):
+        if k and abs(cur - at) < 2e-3:
+            return float(r["start"])
+        cur += float(r["end"]) - float(r["start"])
+    return out_to_src(ranges, at)
+
+
+def set_boundary(cfg: dict[str, Any], ranges: list[dict[str, Any]], at: float, choice: dict[str, Any]) -> dict[str, Any]:
+    """Escolha de transição numa emenda clicada na timeline (estilo NLE). choice.effect:
+    "auto" volta ao automático (tira o que foi escolhido ali), "off" tira a transição só daquele ponto, ou um efeito
+    de EFFECTS com sound ("auto", "none" ou de SOUNDS) e volume 0-100 próprios. Vale só para aquele ponto."""
+    eff = str(choice.get("effect") or "auto")
+    if eff not in ("auto", "off") and eff not in EFFECTS:
+        raise ValueError(f"Transição desconhecida: {eff}")
+    src = round(_boundary_src(ranges, float(at)), 3)
+    prev = _mark_at(cfg, ranges, float(at))
+    marks = [m for m in cfg["marks"] if m is not prev]
+    skip = [sk for sk in cfg["skip"]
+            if (o := src_to_out(ranges, float(sk.get("source", -1)))) is None or abs(o - float(at)) >= NEAR]
+    if eff == "off":
+        skip.append({"source": src})
+    elif eff in EFFECTS:
+        m: dict[str, Any] = {"source": src, "effect": eff}
+        snd = str(choice.get("sound") if choice.get("sound") is not None else (prev or {}).get("sound") or "auto")
+        if snd not in ("auto", "none") and snd not in SOUNDS:
+            raise ValueError(f"Som desconhecido: {snd}")
+        if snd != "auto":
+            m["sound"] = snd
+        vol = choice.get("volume", (prev or {}).get("volume"))
+        if vol is not None:
+            m["volume"] = int(max(0, min(100, float(vol))))
+        marks.append(m)
+    return {**cfg, "marks": sorted(marks, key=lambda m: float(m["source"])),
+            "skip": sorted(skip, key=lambda s: float(s["source"]))[-64:]}
+
+
+def _cams(job: Path, cid: str) -> list[float] | None:
+    from .clip_editor import preview_dir
+    from .runtime import read_json
+
+    f = preview_dir(job, cid) / "track-source.json"
+    if not f.is_file():
+        return None
+    data = read_json(f)
+    return data.get("cuts") or [s["start"] for s in (data.get("shots") or [])[1:]]
+
+
+def boundaries_for_job(job: Path, cid: str, clip: dict[str, Any], ranges: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    from .joins import joins_of
+
+    try:
+        cams = _cams(job, cid)
+    except Exception:  # noqa: BLE001 - enquadramento ilegível não tira as emendas da timeline
+        cams = None
+    return boundaries(clip, ranges, joins=joins_of(clip.get("presentation") or {}), cams=cams)
+
+
 def points_for_job(job: Path, cid: str) -> list[dict[str, Any]]:
     """Transições do corte com o edl e o enquadramento atuais (prévia do painel e render usam esta)."""
-    from .clip_editor import _clip, _plan_path, load_edl, preview_dir
+    from .clip_editor import _clip, _plan_path, load_edl
     from .joins import joins_of
     from .runtime import read_json
 
@@ -206,12 +330,7 @@ def points_for_job(job: Path, cid: str) -> list[dict[str, Any]]:
     if cfg["effect"] == "off" and not cfg["marks"]:
         return []
     ranges = load_edl(job, clip)["ranges"]
-    cams = None
-    if cfg["at"].get("cameras"):
-        f = preview_dir(job, cid) / "track-source.json"
-        if f.is_file():
-            data = read_json(f)
-            cams = data.get("cuts") or [s["start"] for s in (data.get("shots") or [])[1:]]
+    cams = _cams(job, cid) if cfg["at"].get("cameras") else None
     return points(clip, ranges, joins=joins_of(clip.get("presentation") or {}), cams=cams)
 
 

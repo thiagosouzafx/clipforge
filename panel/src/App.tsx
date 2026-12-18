@@ -640,6 +640,19 @@ export function App() {
                 : null
             }
             onSoundtrackOffset={(offset) => mediaHandlers.onSoundtrack({ offset })}
+            onBoundary={(at, choice) =>
+              edit(
+                "transition-boundary",
+                { at, choice },
+                choice.effect === "auto"
+                  ? "Emenda de volta à transição automática."
+                  : choice.effect === "off"
+                    ? "Sem transição nesta emenda."
+                    : choice.sound !== undefined || choice.volume !== undefined
+                      ? "Som da transição atualizado."
+                      : "Transição escolhida para esta emenda.",
+              )
+            }
           />
         ) : (
           <div className="h-[98px] border-t border-border bg-surface" />
