@@ -117,6 +117,8 @@ export interface HookLook extends TextLook {
   labelColor?: string;
   labelFont?: string;
   labelUppercase?: boolean;
+  /** Esconde a legenda (e as frases em destaque) enquanto o hook está na tela. Padrão: legenda aparece. */
+  hideCaptions?: boolean;
 }
 
 /** Capa (thumbnail): campos ausentes herdam do hook. */

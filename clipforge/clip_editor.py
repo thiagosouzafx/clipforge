@@ -1070,7 +1070,7 @@ def set_hook(job: Path, cid: str, lines: list[str], accent_line: int | None, lab
 TEXT_KEYS = {"font", "emphFont", "uppercase", "shadow", "stroke", "glow", "box", "boxOpacity", "emphColor", "blend", "emphBlend"}
 POS_KEYS = {"align", "y", "maxWidth", "scale"}
 LABEL_KEYS = {"labelShow", "labelPos", "labelBg", "labelColor", "labelFont", "labelUppercase"}
-HOOK_KEYS = TEXT_KEYS | POS_KEYS | LABEL_KEYS | {"startSec", "endSec", "anim", "motion"}
+HOOK_KEYS = TEXT_KEYS | POS_KEYS | LABEL_KEYS | {"startSec", "endSec", "anim", "motion", "hideCaptions"}
 CAPTION_KEYS = TEXT_KEYS | POS_KEYS | {"wordsPerLine"}
 # Frase em destaque: estilo próprio (cor, tamanho relativo à legenda, base e animação).
 PHRASE_KEYS = TEXT_KEYS | {"color", "scale", "y", "anim", "motion", "align", "perLine"}
@@ -1184,6 +1184,10 @@ def _clean_look(look: dict[str, Any] | None, keys: set[str]) -> dict[str, Any]:
             v = max(-100.0, min(100.0, round(float(v), 2)))
         if k == "shade":
             v = max(0.0, min(1.0, round(float(v), 3)))
+        if k == "hideCaptions":
+            if not v:
+                continue  # desligado = padrão (a legenda aparece junto do hook)
+            v = True
         out[k] = v
     return out
 

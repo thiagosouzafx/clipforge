@@ -721,11 +721,27 @@ export function CaptionTextPanel({ clip, ts, busy, handlers }: { clip: Clip; ts:
   const hookBottom = y + hookHeightPct(clip.hook_lines.length, hook.scale ?? 1, pillOn);
   const capTop = 100 - (cap.y ?? (hookOn ? 25 : CAPTION_DEFAULT_Y)) - captionHeightPct(clip.style.captions, cap.scale ?? 1);
   const capBottomEdge = 100 - (cap.y ?? 25);
-  const overlap = Boolean(hookOn && CAPTION_POS.has(clip.style.captions) && capTop < hookBottom && capBottomEdge > y);
+  const overlap = Boolean(hookOn && !hook.hideCaptions && CAPTION_POS.has(clip.style.captions) && capTop < hookBottom && capBottomEdge > y);
   const wpl = CAPTION_WPL[clip.style.captions];
+  const hideDuringHook = Boolean(hook.hideCaptions);
   return (
     <div className="space-y-5">
       {!clip.dressed && <p className="text-[12px] text-muted">Disponível depois do dress deste corte.</p>}
+      {hookOn && (
+        <label className="flex cursor-pointer items-start gap-2 text-[12px] text-fg">
+          <input
+            type="checkbox"
+            className="mt-0.5 accent-[#F5A524]"
+            checked={hideDuringHook}
+            disabled={locked}
+            onChange={(e) => handlers.onText({ hook: { hideCaptions: e.target.checked ? true : null } })}
+          />
+          <span>
+            Ocultar a legenda enquanto o hook está na tela
+            <span className="block text-muted">Ela volta quando o hook sai ({(hook.endSec ?? 4.2).toFixed(1)} s).</span>
+          </span>
+        </label>
+      )}
       <TypoBlock title="Letra" caps={capCaps} look={cap} fonts={fonts} accent={accent} disabled={locked} onChange={setCap}
         blendLabels={["palavras", "ênfase"]} />
       {CAPTION_POS.has(clip.style.captions) && (

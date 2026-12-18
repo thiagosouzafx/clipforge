@@ -534,6 +534,9 @@ export const ShortformComposition: React.FC<ShortformProps> = (props) => {
   // Nas duas câmeras a legenda fica logo acima da emenda, sem cobrir o quadro de baixo.
   const captionBottomPct = dual ? 34 : splitImg?.layout === "bottom" ? 42 : hookActive ? 25 : 22;
   const phraseActive = phrases.some((ph) => clipSec >= ph.start - 0.05 && clipSec <= ph.end + PHRASE_TAIL_SEC);
+  // Painel › Legenda › "Ocultar enquanto o hook está na tela": some do início ao fim do hook (entra/sai do hook).
+  const capsHidden = Boolean(hookLook?.hideCaptions && hookActive && clipSec >= (hookLook?.startSec ?? 0));
+  const showCaps = editData.captionsEnabled !== false && !capsHidden;
 
   return (
     <AbsoluteFill style={{ backgroundColor: "#06080F", overflow: "hidden", opacity: fontsReady && lookFontsReady ? 1 : 0.99 }}>
@@ -650,20 +653,20 @@ export const ShortformComposition: React.FC<ShortformProps> = (props) => {
 
       {!cover && (<>
       <BlendLayers blend={capLook?.blend} emphBlend={capLook?.emphBlend} zIndex={55}>
-      {editData.captionsEnabled !== false && capStyle !== "none" && capStyle === "stacked" && cues.length > 0 && !phraseActive && (
+      {showCaps && capStyle !== "none" && capStyle === "stacked" && cues.length > 0 && !phraseActive && (
         <ShortformStackedCaptions cues={cues} accent={capAccent} bottomPct={captionBottomPct} look={capLook} />
       )}
-      {editData.captionsEnabled !== false && capStyle === "karaoke" && !phraseActive && (
+      {showCaps && capStyle === "karaoke" && !phraseActive && (
         <KaraokeCaptions words={words} accent={capAccent} bottomPct={captionBottomPct} look={capLook} />
       )}
-      {editData.captionsEnabled !== false && capStyle === "scatter" && !phraseActive && (
+      {showCaps && capStyle === "scatter" && !phraseActive && (
         <ShortformScatterCaptions words={words} accent={capAccent} look={capLook} />
       )}
-      {editData.captionsEnabled !== false && (capStyle === "simples" || capStyle === "serifada" || capStyle === "classica") && !phraseActive && (
+      {showCaps && (capStyle === "simples" || capStyle === "serifada" || capStyle === "classica") && !phraseActive && (
         <ShortformSimpleCaptions words={words} variant={capStyle} accent={capAccent} bottomPct={captionBottomPct} look={capLook} />
       )}
       </BlendLayers>
-      {phrases.length > 0 && (
+      {phrases.length > 0 && !capsHidden && (
         <BlendLayers blend={phraseLook?.blend} emphBlend={phraseLook?.emphBlend} zIndex={56}>
           <PhraseCaptions phrases={phrases} words={allWords} accent={capAccent} bottomPct={capLook?.y ?? captionBottomPct} look={phraseLook} />
         </BlendLayers>
