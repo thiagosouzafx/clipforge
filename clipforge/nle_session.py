@@ -168,7 +168,7 @@ def style_from_presentation(clip: dict[str, Any]) -> dict[str, Any]:
         "dualCam": True,  # duas câmeras no plano aberto (topo em quem fala, base 16:9): padrão ligado
         "zoomAuto": True,
         "zoomCuts": True,
-        "flashCut": (pres.get("editStyle") or {}).get("style") == "virada",
+        "flashCut": False,  # sem transição por padrão: liga no painel (Inspector) ou escolhe por emenda
         "musicAI": False,
     }
     return {

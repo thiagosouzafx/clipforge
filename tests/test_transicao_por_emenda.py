@@ -87,5 +87,19 @@ class TestNoPainel(unittest.TestCase):
             self.assertEqual([(p["effect"], round(p["at"], 2)) for p in pts], [("glitch", round(at, 2))])
 
 
+
+class TestSemTransicaoPorPadrao(unittest.TestCase):
+    def test_corte_novo_sai_sem_transicao(self):
+        from clipforge.clip_editor import load_preset
+        from clipforge.nle_session import style_from_presentation
+
+        self.assertEqual(tr.config_of({"presentation": {}})["effect"], "off")
+        self.assertEqual(tr.points({"presentation": {}}, RANGES), [])
+        # Nem o flash antigo dos cortes: só liga se o usuário ligar.
+        self.assertFalse(style_from_presentation({"presentation": {"editStyle": {"style": "virada"}}})["elements"]["flashCut"])
+        self.assertFalse((load_preset(Path("."), "ivp-culto")["style"].get("elements") or {}).get("flashCut", False))
+        saved = {"presentation": {"shortformStyle": {"elements": {"flashCut": True}}}}
+        self.assertTrue(style_from_presentation(saved)["elements"]["flashCut"])  # escolha do usuário fica
+
 if __name__ == "__main__":
     unittest.main()

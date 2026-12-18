@@ -11,7 +11,7 @@ style:
     dualCam: true      # plano aberto com duas pessoas: em cima quem fala, embaixo o quadro inteiro 16:9
     zoomAuto: true
     zoomCuts: true     # zoom nos cortes de silêncio
-    flashCut: true     # flash + whoosh nos cortes (SFX)
+    flashCut: false    # flash + whoosh nos cortes (SFX); padrão desligado, liga no painel
     musicAI: false
 hook:
   label: "IVP · CULTO"
