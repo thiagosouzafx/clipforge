@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
-import type { Boundary, BoundaryChoice, ClipWords, Gap, Joins, Wave, ZoomSegment } from "../api";
+import type { Boundary, BoundaryChoice, ClipWords, Gap, JoinItem, Joins, Wave, ZoomSegment } from "../api";
 import { BoundaryPicker, boundaryTitle, EFFECT_NAME } from "./BoundaryPicker";
 import { fmtTime } from "../api";
 import { ZoomIn, ZoomOut } from "lucide-react";
@@ -32,6 +32,28 @@ interface Props {
 
 const FPS = 30;
 const fmtS = (s: number) => `${s.toFixed(1).replace(".", ",")} s`;
+/** 350 ms · 1,25 s */
+const fmtMs = (ms: number) => (ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(ms % 100 ? 2 : 1).replace(".", ",")} s`);
+const JOIN_MAX = 2000;
+const JOIN_MODES: { id: Joins["mode"]; label: string; title: string }[] = [
+  { id: "none", label: "Seca", title: "Emenda seca: imagem e som trocam juntos." },
+  {
+    id: "j",
+    label: "J",
+    title: "J-cut: a próxima fala começa a soar enquanto a imagem de quem falava antes continua mais um pouco. Deixa a conversa fluida e mostra a reação.",
+  },
+  {
+    id: "l",
+    label: "L",
+    title: "L-cut: a imagem troca antes e o fim da fala anterior continua por cima da próxima imagem. Bom para antecipar quem vai responder.",
+  },
+];
+const JOIN_WHY: Record<string, string> = {
+  fala: "fala no trecho cortado: mais que isso mostraria a boca mexendo sem som",
+  curto: "trecho cortado curto (uma pausa): passar dele mostraria a imagem do outro bloco fora de sincronia",
+  bloco: "bloco curto: ele ficaria com menos de 0,3 s de imagem",
+  antigo: "regra antiga (25% do trecho): mexa em qualquer ajuste do corte para recalcular pela fala",
+};
 
 /** Tempo da fonte → tempo do resultado (null se cai numa lacuna). */
 function srcToOut(ranges: Span[], t: number): number | null {
@@ -66,6 +88,7 @@ export function Timeline({ words, wave, busy, getFrame, onSeek, onAction, hover,
   const [selected, setSelected] = useState<number | null>(null);
   const [gapDrag, setGapDrag] = useState<{ g: Gap; edge: "start" | "end"; t: number } | null>(null);
   const [jms, setJms] = useState(joins.ms);
+  const [jumpIdx, setJumpIdx] = useState(0);
   useEffect(() => setJms(joins.ms), [joins.ms, words.clip_id]);
   useEffect(() => setZoom(1), [words.clip_id]);
   const scroller = useRef<HTMLDivElement>(null);
@@ -106,6 +129,31 @@ export function Timeline({ words, wave, busy, getFrame, onSeek, onAction, hover,
     [ranges],
   );
   const manual = words.gaps.filter((g) => g.kind === "manual");
+  // J/L-cut: o que foi aplicado em cada emenda (menor que o pedido quando havia fala no trecho cortado).
+  const joinSum = words.joins && words.joins.mode !== "none" ? words.joins : null;
+  const limited = joinSum ? joinSum.items.filter((it) => it.why) : [];
+  // Selo com texto só quando cabe (~64 px entre emendas limitadas); senão, um traço âmbar com a mesma dica.
+  const labelFits = (i: number) =>
+    (i === 0 || (limited[i].at - limited[i - 1].at) * pps > 64) && (i === limited.length - 1 || (limited[i + 1].at - limited[i].at) * pps > 64);
+  const joinX = (it: JoinItem) => {
+    if (mode === "resultado") return it.at * pps;
+    if (!it.contiguous) {
+      const g = words.gaps.find((g) => Math.abs(g.end - it.source) < 0.05);
+      if (g) return x((g.start + g.end) / 2);
+    }
+    return x(it.source);
+  };
+  const joinTip = joinSum
+    ? joinSum.total === 0
+      ? "Sem emendas neste corte."
+      : `${joinSum.mode === "j" ? "J" : "L"}-cut de ${fmtMs(joinSum.ms)} pedido. O J/L só usa a parte do trecho cortado sem fala, para a boca nunca mexer sem som.` +
+        (limited.length
+          ? `\n\nMais curtas:\n${limited
+              .slice(0, 8)
+              .map((it) => `• ${fmtTime(it.at)}: ${fmtMs(it.ms)} (${JOIN_WHY[it.why ?? ""] ?? ""})`)
+              .join("\n")}${limited.length > 8 ? `\n… e mais ${limited.length - 8}` : ""}\n\nClique para ir até a próxima.`
+          : "\n\nTodas com o tempo inteiro.")
+    : "";
   // Emendas clicáveis (transição por ponto, estilo NLE). O seletor segue o ponto aberto pelo tempo do corte.
   const bounds = words.boundaries ?? [];
   const [openB, setOpenB] = useState<{ at: number; x: number; y: number } | null>(null);
@@ -534,39 +582,72 @@ export function Timeline({ words, wave, busy, getFrame, onSeek, onAction, hover,
           </span>
         )}
         {splitHint && <span className="shrink-0 text-accent">{splitHint}</span>}
-        <div className="ml-auto flex shrink-0 items-center gap-2 whitespace-nowrap">
-          <label className="flex items-center gap-1.5 text-muted" title="J-cut: a fala do próximo trecho começa antes da imagem trocar. L-cut: a imagem troca antes e a fala anterior termina sobre ela.">
+        <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1 whitespace-nowrap">
+          <div className="flex items-center gap-2">
+          <span className="text-muted" title="Como a imagem troca nas emendas (onde algo foi cortado ou dividido)">
             Emenda
-            <select
-              value={joins.mode}
-              disabled={busy}
-              onChange={(ev) => onAction({ kind: "joins", mode: ev.target.value as Joins["mode"], ms: jms || 160 })}
-              className="h-6 rounded-[6px] border border-border bg-bg px-1 text-fg"
-            >
-              <option value="none">Seca</option>
-              <option value="j">J-cut</option>
-              <option value="l">L-cut</option>
-            </select>
-          </label>
+          </span>
+          <div className="flex h-6 overflow-hidden rounded-[6px] border border-border" role="radiogroup" aria-label="Tipo de emenda">
+            {JOIN_MODES.map((m, i) => (
+              <button
+                key={m.id}
+                role="radio"
+                aria-checked={joins.mode === m.id}
+                disabled={busy}
+                title={m.title}
+                onClick={() => m.id !== joins.mode && onAction({ kind: "joins", mode: m.id, ms: jms || 350 })}
+                className={cn(
+                  "min-w-7 px-2 disabled:opacity-50",
+                  i > 0 && "border-l border-border",
+                  joins.mode === m.id ? "bg-surface-2 font-medium text-fg" : "text-muted hover:text-fg",
+                )}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
           {joins.mode !== "none" && (
             <>
               <input
                 type="range"
                 min={0}
-                max={400}
-                step={10}
+                max={JOIN_MAX}
+                step={50}
                 value={jms}
                 disabled={busy}
                 onChange={(ev) => setJms(Number(ev.target.value))}
                 onPointerUp={() => jms !== joins.ms && onAction({ kind: "joins", mode: joins.mode, ms: jms })}
                 onKeyUp={() => jms !== joins.ms && onAction({ kind: "joins", mode: joins.mode, ms: jms })}
-                className="w-20 accent-[#F5A524]"
+                className="w-28 accent-[#F5A524]"
                 aria-label="Duração do J/L-cut"
+                aria-valuetext={fmtMs(jms)}
+                title={`${joins.mode === "j" ? "Quanto a imagem anterior fica depois da próxima fala começar" : "Quanto antes a próxima imagem entra"} (até 2 s)`}
               />
-              <span className="w-12 text-muted tabular-nums">{jms} ms</span>
+              <span className={cn("w-12 tabular-nums", jms !== joins.ms ? "text-accent" : "text-fg")}>{fmtMs(jms)}</span>
+              {joinSum && joinSum.total > 0 && (
+                <button
+                  type="button"
+                  title={joinTip}
+                  onClick={() => {
+                    if (!limited.length) return;
+                    const it = limited[jumpIdx % limited.length];
+                    setJumpIdx((v) => v + 1);
+                    onSeek(Math.max(0, it.at - 1));
+                  }}
+                  className={cn(
+                    "flex h-6 items-center gap-1 rounded-full border px-2 text-[11px] tabular-nums",
+                    limited.length ? "cursor-pointer border-accent/50 text-accent hover:bg-accent/10" : "cursor-default border-border text-muted",
+                  )}
+                >
+                  <span className={cn("size-1.5 rounded-full", limited.length ? "bg-accent" : "bg-approved")} />
+                  {limited.length ? `inteiro em ${joinSum.full} de ${joinSum.total}` : `inteiro nas ${joinSum.total}`}
+                </button>
+              )}
             </>
           )}
+          </div>
           <span className="h-4 w-px bg-border" />
+          <div className="flex items-center gap-2">
           <label className="flex cursor-pointer items-center gap-1.5 text-fg">
             <input
               type="checkbox"
@@ -608,6 +689,7 @@ export function Timeline({ words, wave, busy, getFrame, onSeek, onAction, hover,
             aria-label="Trecho mínimo entre cortes"
           />
           <span className="w-12 text-muted tabular-nums">{keep} ms</span>
+          </div>
           <span className="h-4 w-px bg-border" />
           <div className="flex items-center gap-1" title="Zoom da linha do tempo (também Ctrl+rolagem)">
             <button
@@ -804,6 +886,23 @@ export function Timeline({ words, wave, busy, getFrame, onSeek, onAction, hover,
             </>
           )}
 
+          {/* J/L mais curto que o pedido: selo âmbar na emenda, abaixo do losango. */}
+          {limited.map((it, i) => (
+            <div
+              key={`j${it.at}`}
+              className="pointer-events-auto absolute top-[17px] z-[6] -translate-x-1/2"
+              style={{ left: joinX(it) }}
+              title={`${joinSum?.mode === "j" ? "J" : "L"}-cut aqui: ${fmtMs(it.ms)} de ${fmtMs(it.want_ms)} · limitado por ${JOIN_WHY[it.why ?? ""] ?? ""}`}
+            >
+              {labelFits(i) ? (
+                <span className="block rounded-[3px] border border-accent/40 bg-bg/90 px-1 text-[9px] leading-[13px] whitespace-nowrap text-accent tabular-nums">
+                  {joinSum?.mode === "j" ? "J" : "L"} {it.ms}/{it.want_ms}
+                </span>
+              ) : (
+                <span className="block h-2 w-[3px] rounded-full bg-accent" />
+              )}
+            </div>
+          ))}
           {/* Emendas: losango no topo; clique abre a escolha da transição daquele ponto. */}
           {onBoundary &&
             bounds.map((b) => {

@@ -315,6 +315,25 @@ export interface ClipWords {
   edited_at: string | null;
   /** Pontos de emenda onde dá para escolher a transição (clique na timeline). */
   boundaries?: Boundary[];
+  /** J/L-cut aplicado em cada emenda (pode ser menor que o pedido: fala no trecho cortado ou bloco curto). */
+  joins?: JoinsSummary;
+}
+
+export interface JoinItem {
+  at: number;
+  source: number;
+  contiguous: boolean;
+  want_ms: number;
+  ms: number;
+  why: "fala" | "curto" | "bloco" | "antigo" | null;
+}
+
+export interface JoinsSummary {
+  mode: Joins["mode"];
+  ms: number;
+  total: number;
+  full: number;
+  items: JoinItem[];
 }
 
 /** Emenda da timeline com o estado da transição dela (at = s do corte; source = s da fonte). */

@@ -595,6 +595,9 @@ def _apply_clip(job: Path, cid: str, item: dict[str, Any], pids: list[str]) -> N
             pres["textStyle"] = ts
         else:
             pres.pop("textStyle", None)
+        # Espaço sem fala das emendas (J/L) para os trechos que ficam valendo depois da importação.
+        edl_new = (new_parts.get("c_edges") or {}).get("edl")
+        ce._refresh_join_room(job, pres, (edl_new or ce.load_edl(job, clip)).get("ranges") or [])
         technical = set(pids) <= TECHNICAL_PARTS
         if not (technical and ce._keep_approval(plan, clip)):
             ce._invalidate_approval(clip)

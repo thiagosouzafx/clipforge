@@ -533,6 +533,7 @@ def save_clip(
             clip["source_start_seconds"] = ranges[0]["start"]
             clip["source_end_seconds"] = ranges[-1]["end"]
             clip["duration_seconds"] = edl["total_duration_s"]
+        _refresh_join_room(job, pres, ranges if ranges is not None else (edl.get("ranges") or []))
         clip["presentation"] = pres
         if fields:
             clip.update(fields)
@@ -1302,7 +1303,7 @@ def _visual_of(clip: dict[str, Any]) -> dict[str, Any]:
             ts.pop("cover")
     return {"style": style_from_presentation(clip), "textStyle": ts,
             "label": (pres.get("openingHook") or {}).get("label"),
-            "joins": pres.get("joins") or {}, "zoom": zoom_of(clip),
+            "joins": joins_mod.setting(pres.get("joins")), "zoom": zoom_of(clip),
             "transitions": transition_rule(pres.get("transitions"))}
 
 
@@ -1514,7 +1515,25 @@ def zoom_of(clip: dict[str, Any]) -> dict[str, Any]:
 def set_joins(job: Path, cid: str, mode: str, ms: float) -> dict[str, Any]:
     if mode not in ("none", "j", "l"):
         raise ValueError("Emenda: none, j ou l.")
-    return save_clip(job, cid, presentation={"joins": {"mode": mode, "ms": round(max(0.0, min(400.0, float(ms))))}})
+    ms = round(max(0.0, min(joins_mod.MAX_MS, float(ms))) / 10) * 10
+    return save_clip(job, cid, presentation={"joins": {"mode": mode, "ms": ms}})
+
+
+def _refresh_join_room(job: Path, pres: dict[str, Any], ranges: list[dict[str, Any]]) -> None:
+    """Recalcula o espaço sem fala de cada emenda (joins.room) para os trechos atuais: é o que impede o J/L de
+    mostrar a boca mexendo no trecho cortado. Sem transcrição, fica a regra antiga (joins.plan)."""
+    j = pres.get("joins")
+    if not isinstance(j, dict):
+        return
+    j = dict(j)
+    j.pop("room", None)
+    if j.get("mode") in ("j", "l") and len(ranges) > 1:
+        try:
+            words = word_spans(job, float(ranges[0]["start"]), float(ranges[-1]["end"]))
+            j["room"] = joins_mod.speech_room(ranges, words)
+        except Exception:  # noqa: BLE001 - transcrição ilegível: plano sem room usa a regra antiga
+            pass
+    pres["joins"] = j
 
 
 def set_zoom(job: Path, cid: str, patch: dict[str, Any]) -> dict[str, Any]:
@@ -2109,6 +2128,7 @@ def clip_words(job: Path, cid: str, context: float = 8.0) -> dict[str, Any]:
                      "ignored": int((meta.get("silence_stats") or {}).get("ignored", 0))},
         "edited_at": meta.get("edited_at"),
         "boundaries": _boundaries(job, cid, clip, ranges),
+        "joins": joins_mod.summary(ranges, joins_mod.joins_of(clip.get("presentation") or {})),
     }
 
 

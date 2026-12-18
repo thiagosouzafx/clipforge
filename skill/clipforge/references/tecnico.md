@@ -23,6 +23,10 @@
   resolve. Isso não é proxy.
 - QC automático: codecs, resolução, 30 fps, −14 LUFS ±1, pico ≤ −1 dBTP, sincronia A/V no início/meio/fim.
 
+## J/L-cut (emendas)
+
+`clipforge/joins.py`: o J/L desloca só o corte de IMAGEM; o áudio fica onde a remoção de pausas deixou e a duração não muda. `video_ranges(ranges, joins)` é a única fonte das faixas de imagem (prévia do painel, render em `production.py`, transições, enquadramento). Limite: 2 s (`MAX_MS`). Extensão segura: `save_clip` grava em `presentation.joins.room` o espaço sem fala de cada emenda (`speech_room`, pelo miolo das palavras da transcrição, folga `SPEECH_MARGIN`); `plan()` aplica `min(pedido, espaço sem fala, bloco − MIN_VISIBLE)` e diz o motivo (`fala`, `curto`, `bloco`, `antigo`). Plano sem `room` usa a regra antiga (25% do trecho, até 400 ms). Emenda sem trecho cortado (divisão manual) não tem limite de fala. O painel recebe o resumo em `clip-words.joins`.
+
 ## Hardware
 - `CF hardware` mostra o perfil. No 1º render da máquina o ClipForge mede quantas instâncias do Remotion rendem mais
   (calibração, uma vez, ~3 min, com aquecimento antes) e se o encoder de GPU do Remotion funciona; guarda em
